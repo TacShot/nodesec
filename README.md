@@ -15,7 +15,7 @@ Cross-platform system and network security platform combining system security au
 - **Process assessment**: Suspicious process detection (temp dirs, injection signs, known tool names)
 - **Remediation scripts**: Platform-specific (bash/PowerShell) with safety guards
 - **Multiple outputs**: Text, JSON, CSV
-- **Three interfaces**: CLI, TUI (ratatui/crossterm), GUI (Tauri + React/D3.js)
+- **Three interfaces**: CLI, TUI (ratatui/crossterm), GUI (egui/eframe)
 - **Compliance mapping**: ISO27001, HIPAA, PCI-DSS
 - **Desktop report export**: Automatic bundle to ~/Desktop
 
@@ -25,7 +25,7 @@ Cross-platform system and network security platform combining system security au
   - macOS: libproc + NetworkExtension framework
   - Windows: GetExtendedTcpTable + ETW (Event Tracing for Windows)
 - **Advanced Threat Detection**: Rule-based analysis of network connections for suspicious patterns
-- **Interactive Visualization**: D3.js-based force-directed graph with threat indicators
+- **Connection Visualization**: Cell-based graph with PaintCallback rendering, pan/zoom/click
 - **Process Details**: Deep dive into process information and connection history
 - **Unusual Destinations**: Flags connections to rare or unknown IPs
 - **High Frequency Monitoring**: Detects connection bursts and port scanning
@@ -33,10 +33,8 @@ Cross-platform system and network security platform combining system security au
 - **Timing Analysis**: Flags connections during unusual hours
 - **Process Anomalies**: Detects hidden executables and suspicious processes
 - **Geographic Analysis**: Identifies connections from unusual geographic regions (GeoIP)
-- **Force-Directed Graph**: Interactive network topology with clustering
 - **Threat-Based Coloring**: Blue (safe) → Yellow (warning) → Red (suspicious) → Purple (critical)
 - **Real-time Updates**: Live streaming of new connections via WebSocket
-- **Zoom & Pan**: Navigate complex network visualizations
 - **Process Selection**: Click nodes for detailed analysis
 - **Connection Highlighting**: Visual pathways for threat chains
 - **Process Control**: Kill suspicious processes from GUI
@@ -158,18 +156,10 @@ nodesec/
 │   └── Cargo.toml
 ├── nodesec-cli/           # CLI (clap + interactive prompts)
 ├── nodesec-tui/           # TUI (ratatui/crossterm, grid menus)
-├── nodesec-gui/           # GUI (Tauri + React + D3.js)
+├── nodesec-gui/           # GUI (egui/eframe, native Rust)
 │   ├── src/
-│   │   ├── main.rs              # Tauri entry point
-│   │   ├── api.rs               # Tauri commands
-│   │   └── websocket.rs         # WebSocket client for real-time
-│   ├── frontend/              # React + D3.js
-│   │   ├── src/
-│   │   │   ├── components/NetworkGraph.tsx
-│   │   │   ├── hooks/useWebSocket.ts
-│   │   │   └── App.tsx
-│   │   ├── package.json
-│   │   └── vite.config.ts
+│   │   ├── main.rs              # egui entry point
+│   │   └── ui.rs                # QRadar-styled UI rendering
 │   └── Cargo.toml
 ├── nodesec/               # Main binary (routes to CLI/TUI/GUI)
 ├── nodesec-server/        # Standalone WebSocket server (axum)
@@ -266,9 +256,9 @@ nodesec/
 ### Interfaces
 | Interface | Launch | Best For |
 |-----------|--------|----------|
-| CLI | `nodesec run --interactive` | Automation, CI/CD, scripting |
-| TUI | `nodesec tui` | Interactive exploration, servers |
-| GUI | `nodesec gui` | Visual analysis, desktop users |
+| CLI | `nodesec net` / `nodesec audit` | Automation, CI/CD, scripting |
+| TUI | `nodesec-net-tui` | Interactive exploration, servers |
+| GUI | `nodesec-gui` | Visual analysis, desktop users |
 
 ### Installer Options
 | Flag | Description |
@@ -302,13 +292,13 @@ nodesec/
 ### Build Dependencies (Linux)
 ```bash
 # Ubuntu/Debian
-apt install -y pkg-config libssl-dev libudev-dev libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev librsvg2-dev
+apt install -y pkg-config libssl-dev libudev-dev libgtk-3-dev libxkbcommon-dev
 
 # Fedora/RHEL
-dnf install -y pkgconfig openssl-devel libudev-devel gtk3-devel webkit2gtk4.0-devel librsvg2-devel
+dnf install -y pkgconfig openssl-devel libudev-devel gtk3-devel libxkbcommon-devel
 
 # Arch
-pacman -S pkgconf openssl libudev gtk3 webkit2gtk librsvg
+pacman -S pkgconf openssl libudev gtk3 libxkbcommon
 ```
 
 ### Build Dependencies (macOS)
@@ -345,21 +335,22 @@ curl ... | sudo bash -s -- --target system
 
 ### Run
 ```bash
-# CLI - Interactive
-nodesec run --interactive
+# CLI - Real-time network monitoring
+nodesec net live [--tui|--gui] [--interval 2]
 
-# CLI - Automated
-nodesec run --target-os auto --include-cves --generate-remediation --format json
+# CLI - Static security audit
+nodesec audit run --target-os auto --include-cves --generate-remediation --format json
 
 # TUI (interactive terminal UI)
-nodesec tui
+nodesec-net-tui
 
-# GUI (desktop)
-nodesec gui
+# GUI (desktop, native egui/eframe)
+nodesec-gui
 
 # Help
 nodesec --help
-nodesec run --help
+nodesec net --help
+nodesec audit --help
 ```
 
 ### Run Tests
@@ -398,4 +389,4 @@ Limited to 7 colors for consistent visual style:
 - **Orange** (#FFA500) - Accent, headers, active selection
 
 ## License
-MIT OR Apache-2.0
+Proprietary

@@ -42,3 +42,9 @@ node_modules/
 # Tauri build artifacts
 /target/release/bundle/
 /target/release/deps/
+
+# Design documents (not for public release)
+AI_ENHANCEMENTS.md
+DUAL_MODE_ARCHITECTURE.md
+REALTIME_REWORK_PLAN.md
+docs/

@@ -6,9 +6,9 @@ exclude = ["target", "nodesec-core/fuzz"]
 [workspace.package]
 version = "1.0.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "Proprietary"
 description = "nodesec - Cross-platform System & Network Security Platform"
-authors = ["Sarthak Sharma"]
+authors = ["Sarthak Sharma", "Shagun Bhardwaj"]
 repository = "https://github.com/TacShot/nodesec"
 
 [workspace.dependencies]

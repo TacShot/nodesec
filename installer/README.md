@@ -146,4 +146,4 @@ iwr -useb https://raw.githubusercontent.com/TacShot/nodesec/main/install.ps1 | i
 
 ## License
 
-MIT OR Apache-2.0
+Proprietary
