@@ -624,6 +624,67 @@ pub fn render_statistics(
         });
         ui.add_space(4.0);
     }
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(8.0);
+
+    // Network scope metrics
+    ui.heading(egui::RichText::new("Network Scope").color(PRIMARY).strong());
+    ui.separator();
+    ui.add_space(4.0);
+
+    let mut src_ips: std::collections::HashSet<&std::net::IpAddr> = std::collections::HashSet::new();
+    let mut dst_ips: std::collections::HashSet<&std::net::IpAddr> = std::collections::HashSet::new();
+    let mut dst_ports: std::collections::HashSet<u16> = std::collections::HashSet::new();
+    let mut dst_ip_counts: std::collections::HashMap<&std::net::IpAddr, usize> = std::collections::HashMap::new();
+
+    for item in connections.iter() {
+        src_ips.insert(&item.connection.src_ip);
+        dst_ips.insert(&item.connection.dst_ip);
+        dst_ports.insert(item.connection.dst_port);
+        *dst_ip_counts.entry(&item.connection.dst_ip).or_insert(0) += 1;
+    }
+
+    // Top 5 destination IPs
+    let mut top_dsts: Vec<(&std::net::IpAddr, usize)> = dst_ip_counts.into_iter().collect();
+    top_dsts.sort_by(|a, b| b.1.cmp(&a.1));
+    top_dsts.truncate(5);
+
+    ui.columns(3, |columns| {
+        columns[0].group(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(src_ips.len().to_string()).color(theme_text_color(ui)).size(24.0).strong());
+                ui.label(egui::RichText::new("Unique Source IPs").color(theme_muted_color(ui)).size(11.0).strong());
+            });
+        });
+        columns[1].group(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(dst_ips.len().to_string()).color(theme_text_color(ui)).size(24.0).strong());
+                ui.label(egui::RichText::new("Unique Dest IPs").color(theme_muted_color(ui)).size(11.0).strong());
+            });
+        });
+        columns[2].group(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.label(egui::RichText::new(dst_ports.len().to_string()).color(theme_text_color(ui)).size(24.0).strong());
+                ui.label(egui::RichText::new("Unique Dest Ports").color(theme_muted_color(ui)).size(11.0).strong());
+            });
+        });
+    });
+
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+
+    ui.label(egui::RichText::new("Top Destination IPs").color(theme_text_color(ui)).strong());
+    ui.add_space(4.0);
+    for (ip, count) in top_dsts {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(ip.to_string()).color(theme_text_color(ui)).size(11.0));
+            ui.add_space(16.0);
+            ui.label(egui::RichText::new(format!("{} conns", count)).color(theme_muted_color(ui)).size(11.0));
+        });
+    }
 }
 
 /// Render settings panel with QRadar styling
