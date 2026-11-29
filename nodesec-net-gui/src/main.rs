@@ -102,11 +102,25 @@ impl SortDir {
     }
 }
 
+// Theme enum for light/dark mode
+#[derive(Clone, Copy, PartialEq)]
+enum Theme {
+    Dark,
+    Light,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Theme::Dark
+    }
+}
+
 struct App {
     selected_tab: Tab,
     monitor_state: Arc<state::MonitorState>,
     last_update: Instant,
     monitoring: bool,
+    theme: Theme,
     // Dashboard data
     connection_history: Arc<Mutex<VecDeque<(f64, usize)>>>,
     threat_history: Arc<Mutex<VecDeque<(f64, u8)>>>,
@@ -145,6 +159,7 @@ impl App {
             monitor_state,
             last_update: Instant::now(),
             monitoring: false,
+            theme: Theme::Dark,
             connection_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             threat_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             selected_connection_id: None,
@@ -1031,6 +1046,26 @@ impl App {
     }
 
     fn render_settings(&mut self, ui: &mut egui::Ui) {
+        // Theme toggle at top of settings
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Theme:").color(WHITE).strong());
+            ui.add_space(8.0);
+            let theme_label = match self.theme {
+                Theme::Dark => "Dark",
+                Theme::Light => "Light",
+            };
+            if ui.button(format!("{} Mode", theme_label)).clicked() {
+                self.theme = match self.theme {
+                    Theme::Dark => Theme::Light,
+                    Theme::Light => Theme::Dark,
+                };
+            }
+            ui.label(egui::RichText::new("(requires restart for full effect)").color(TEXT_MUTED).size(10.0));
+        });
+        ui.add_space(12.0);
+        ui.separator();
+        ui.add_space(8.0);
+
         crate::ui::render_settings(ui, self.monitor_state.platform, &self.monitor_state);
     }
 
@@ -1515,15 +1550,17 @@ impl App {
                             ui.label(&date_part);
                             ui.label("TXT/JSON/CSV");
 
-                            // View report button
+                            // View report button — scoped ID per row to avoid widget ID clashes
                             let report_path_clone = report_path.to_string_lossy().to_string();
                             let is_selected = self.monitor_state.audit_state.lock().unwrap().selected_report.as_ref() == Some(&report_path_clone);
                             drop(self.monitor_state.audit_state.lock().unwrap());
 
-                            if ui.button(if is_selected { "Viewing..." } else { "View" }).clicked() {
-                                let mut state = self.monitor_state.audit_state.lock().unwrap();
-                                state.selected_report = Some(report_path_clone);
-                            }
+                            ui.push_id(&dir_name, |ui| {
+                                if ui.button(if is_selected { "Viewing..." } else { "View" }).clicked() {
+                                    let mut state = self.monitor_state.audit_state.lock().unwrap();
+                                    state.selected_report = Some(report_path_clone);
+                                }
+                            });
 
                             ui.end_row();
                         }
@@ -1920,13 +1957,27 @@ impl eframe::App for App {
         // Update history data
         self.update_history();
 
-        // Apply QRadar dark theme
+        // Apply QRadar theme (light/dark)
+        let (bg_color, panel_color, border_color, accent_color, text_color, muted_color) = match self.theme {
+            Theme::Dark => (
+                NAVY_BG, PANEL_BG, BORDER, PRIMARY, WHITE, TEXT_MUTED,
+            ),
+            Theme::Light => (
+                egui::Color32::from_rgb(248, 250, 252),
+                egui::Color32::from_rgb(241, 245, 249),
+                egui::Color32::from_rgb(226, 232, 240),
+                egui::Color32::from_rgb(37, 99, 235),
+                egui::Color32::from_rgb(15, 23, 42),
+                egui::Color32::from_rgb(100, 116, 139),
+            ),
+        };
+
         ctx.set_visuals(egui::Visuals {
-            dark_mode: true,
-            override_text_color: Some(WHITE),
-            window_fill: NAVY_BG,
-            panel_fill: PANEL_BG,
-            window_stroke: egui::Stroke::new(1.0_f32, BORDER),
+            dark_mode: matches!(self.theme, Theme::Dark),
+            override_text_color: Some(text_color),
+            window_fill: bg_color,
+            panel_fill: panel_color,
+            window_stroke: egui::Stroke::new(1.0_f32, border_color),
             window_rounding: egui::Rounding::same(4.0),
             ..Default::default()
         });
@@ -1962,6 +2013,38 @@ impl eframe::App for App {
                             self.show_details_pane = !self.show_details_pane;
                         }
                         ui.add_space(16.0);
+
+                        // Root privilege toggle button (macOS only)
+                        #[cfg(target_os = "macos")]
+                        {
+                            let is_root = unsafe { libc::geteuid() == 0 };
+                            let mut root_status = self.monitor_state.root_status.lock().unwrap();
+                            if *root_status == RootStatus::Unknown {
+                                *root_status = if is_root { RootStatus::On } else { RootStatus::Off };
+                            }
+                            let (root_text, root_color) = match *root_status {
+                                RootStatus::On => ("[Root: ON]".to_string(), GREEN),
+                                RootStatus::Off => ("[Root: OFF]".to_string(), RED),
+                                RootStatus::Requesting => ("[Requesting...]".to_string(), YELLOW),
+                                RootStatus::Unknown => ("[Root: ?]".to_string(), GRAY),
+                            };
+                            drop(root_status);
+                            let btn = egui::Button::new(
+                                egui::RichText::new(&root_text).color(root_color).size(11.0).strong()
+                            );
+                            if ui.add(btn).clicked() {
+                                if is_root {
+                                    let mut rs = self.monitor_state.root_status.lock().unwrap();
+                                    *rs = RootStatus::On;
+                                } else {
+                                    let mut rs = self.monitor_state.root_status.lock().unwrap();
+                                    *rs = RootStatus::Requesting;
+                                    drop(rs);
+                                    ensure_root_privileges();
+                                }
+                            }
+                            ui.add_space(16.0);
+                        }
 
                         if ui.button("Quit").clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -2137,6 +2220,7 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             monitor_state,
             last_update: Instant::now(),
             monitoring: false,
+            theme: Theme::Dark,
             connection_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             threat_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             selected_connection_id: None,
