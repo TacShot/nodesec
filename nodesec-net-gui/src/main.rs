@@ -16,6 +16,7 @@ mod graph;
 
 use crate::state::{FilterSettings, RootStatus};
 use nodesec_core::models::{ConnectedDevice, DeviceType};
+use dirs;
 use crate::graph::ConnectionGraph;
 
 // QRadar-inspired color palette
@@ -25,13 +26,17 @@ const SIDEBAR_BG: egui::Color32 = egui::Color32::from_rgb(9, 17, 31);    // Dark
 const BORDER: egui::Color32 = egui::Color32::from_rgb(71, 85, 105);      // Slate border
 const PRIMARY: egui::Color32 = egui::Color32::from_rgb(59, 130, 246);    // Blue accent
 const PRIMARY_HOVER: egui::Color32 = egui::Color32::from_rgb(37, 99, 235); // Darker blue hover
-const WHITE: egui::Color32 = egui::Color32::from_rgb(241, 245, 249);     // Off-white text
-const GRAY: egui::Color32 = egui::Color32::from_rgb(148, 163, 184);      // Muted gray text
+const WHITE: egui::Color32 = egui::Color32::from_rgb(241, 245, 249);     // Off-white text (dark theme)
+const GRAY: egui::Color32 = egui::Color32::from_rgb(148, 163, 184);      // Muted gray text (dark theme)
 const GREEN: egui::Color32 = egui::Color32::from_rgb(34, 197, 94);       // Emerald green
 const YELLOW: egui::Color32 = egui::Color32::from_rgb(234, 179, 8);      // Gold yellow
 const ORANGE: egui::Color32 = egui::Color32::from_rgb(249, 115, 22);     // Orange
 const RED: egui::Color32 = egui::Color32::from_rgb(239, 68, 68);         // Red
-const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139); // Slate muted
+const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139); // Slate muted (dark theme)
+
+// Light theme text colors (high contrast on light backgrounds)
+const LIGHT_TEXT: egui::Color32 = egui::Color32::from_rgb(15, 23, 42);       // Dark navy text for light theme
+const LIGHT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139);   // Muted text for light theme
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -103,7 +108,7 @@ impl SortDir {
 }
 
 // Theme enum for light/dark mode
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Theme {
     Dark,
     Light,
@@ -112,6 +117,32 @@ enum Theme {
 impl Default for Theme {
     fn default() -> Self {
         Theme::Dark
+    }
+}
+
+impl Theme {
+    fn config_path() -> std::path::PathBuf {
+        dirs::config_dir()
+            .unwrap_or_else(|| std::env::temp_dir())
+            .join("nodesec")
+            .join("theme.json")
+    }
+
+    fn load() -> Self {
+        if let Ok(contents) = std::fs::read_to_string(Self::config_path()) {
+            serde_json::from_str(&contents).unwrap_or(Theme::Dark)
+        } else {
+            Theme::Dark
+        }
+    }
+
+    fn save(&self) {
+        if let Some(dir) = Self::config_path().parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_string(self) {
+            let _ = std::fs::write(Self::config_path(), json);
+        }
     }
 }
 
@@ -159,7 +190,7 @@ impl App {
             monitor_state,
             last_update: Instant::now(),
             monitoring: false,
-            theme: Theme::Dark,
+            theme: Theme::load(),
             connection_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             threat_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             selected_connection_id: None,
@@ -1059,6 +1090,7 @@ impl App {
                     Theme::Dark => Theme::Light,
                     Theme::Light => Theme::Dark,
                 };
+                self.theme.save();
             }
             ui.label(egui::RichText::new("(requires restart for full effect)").color(TEXT_MUTED).size(10.0));
         });
@@ -1515,7 +1547,7 @@ impl App {
             ui.separator();
             ui.label(egui::RichText::new("Recent Reports:").color(ORANGE).strong());
 
-            egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_source("reports_scroll").max_height(200.0).show(ui, |ui| {
                 egui::Grid::new("reports_grid").num_columns(5).striped(true).show(ui, |ui| {
                     ui.label(egui::RichText::new("Report").color(ORANGE).strong());
                     ui.label(egui::RichText::new("Platform").color(ORANGE).strong());
@@ -1967,8 +1999,8 @@ impl eframe::App for App {
                 egui::Color32::from_rgb(241, 245, 249),
                 egui::Color32::from_rgb(226, 232, 240),
                 egui::Color32::from_rgb(37, 99, 235),
-                egui::Color32::from_rgb(15, 23, 42),
-                egui::Color32::from_rgb(100, 116, 139),
+                LIGHT_TEXT,
+                LIGHT_MUTED,
             ),
         };
 
@@ -2220,7 +2252,7 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             monitor_state,
             last_update: Instant::now(),
             monitoring: false,
-            theme: Theme::Dark,
+            theme: Theme::load(),
             connection_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             threat_history: Arc::new(Mutex::new(VecDeque::with_capacity(300))),
             selected_connection_id: None,

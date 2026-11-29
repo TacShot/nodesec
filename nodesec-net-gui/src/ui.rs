@@ -22,6 +22,18 @@ const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139); // Sla
 const CARD_BG: egui::Color32 = egui::Color32::from_rgb(30, 41, 59);      // Panel card background
 const CARD_HOVER: egui::Color32 = egui::Color32::from_rgb(40, 53, 72);   // Card hover
 
+/// Get the appropriate text color for the current theme
+fn theme_text_color(ui: &egui::Ui) -> egui::Color32 {
+    ui.visuals().override_text_color.unwrap_or(WHITE)
+}
+
+/// Get the appropriate muted text color for the current theme
+fn theme_muted_color(ui: &egui::Ui) -> egui::Color32 {
+    ui.visuals().override_text_color
+        .map(|c| c.linear_multiply(0.6))
+        .unwrap_or(TEXT_MUTED)
+}
+
 /// Helper: QRadar-style stat card with centered value and label
 pub fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, color: egui::Color32) {
     ui.group(|ui| {
@@ -30,7 +42,7 @@ pub fn stat_card(ui: &mut egui::Ui, label: &str, value: &str, color: egui::Color
         ui.vertical_centered(|ui| {
             ui.add_space(8.0);
             ui.label(egui::RichText::new(value).color(color).size(24.0).strong());
-            ui.label(egui::RichText::new(label).color(GRAY).size(11.0).strong());
+            ui.label(egui::RichText::new(label).color(theme_muted_color(ui)).size(11.0).strong());
             ui.add_space(8.0);
         });
     });
@@ -60,7 +72,7 @@ pub fn detail_row(ui: &mut egui::Ui, label: &str, value: impl ToString) {
     ui.vertical(|ui| {
         ui.label(egui::RichText::new(label).color(PRIMARY).size(10.0).strong());
         ui.add_space(1.0);
-        ui.label(egui::RichText::new(value.to_string()).color(WHITE).size(12.0));
+        ui.label(egui::RichText::new(value.to_string()).color(theme_text_color(ui)).size(12.0));
         ui.add_space(4.0);
     });
 }
@@ -395,26 +407,26 @@ pub fn render_statistics(
     ui.columns(4, |columns| {
         columns[0].group(|ui| {
             ui.vertical_centered(|ui| {
-                ui.label(egui::RichText::new(&stats.total.to_string()).color(WHITE).size(24.0).strong());
-                ui.label(egui::RichText::new("Total Scanned").color(GRAY).size(11.0).strong());
+                ui.label(egui::RichText::new(&stats.total.to_string()).color(theme_text_color(ui)).size(24.0).strong());
+                ui.label(egui::RichText::new("Total Scanned").color(theme_muted_color(ui)).size(11.0).strong());
             });
         });
         columns[1].group(|ui| {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(&stats.active.to_string()).color(GREEN).size(24.0).strong());
-                ui.label(egui::RichText::new("Active Now").color(GRAY).size(11.0).strong());
+                ui.label(egui::RichText::new("Active Now").color(theme_muted_color(ui)).size(11.0).strong());
             });
         });
         columns[2].group(|ui| {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(&stats.suspicious.to_string()).color(RED).size(24.0).strong());
-                ui.label(egui::RichText::new("Suspicious").color(GRAY).size(11.0).strong());
+                ui.label(egui::RichText::new("Suspicious").color(theme_muted_color(ui)).size(11.0).strong());
             });
         });
         columns[3].group(|ui| {
             ui.vertical_centered(|ui| {
                 ui.label(egui::RichText::new(&stats.critical.to_string()).color(YELLOW).size(24.0).strong());
-                ui.label(egui::RichText::new("Critical").color(GRAY).size(11.0).strong());
+                ui.label(egui::RichText::new("Critical").color(theme_muted_color(ui)).size(11.0).strong());
             });
         });
     });
@@ -440,10 +452,11 @@ pub fn render_statistics(
             let bar = egui::ProgressBar::new((pct / 100.0) as f32)
                 .fill(color)
                 .show_percentage()
-                .desired_width(150.0);
+                .desired_width(150.0)
+                .rounding(egui::Rounding::same(4.0));
             ui.add(bar);
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("{} ({:.1}%)", count, pct)).size(11.0));
+            ui.label(egui::RichText::new(format!("{} ({:.1}%)", count, pct)).color(theme_text_color(ui)).size(11.0));
         });
         ui.add_space(4.0);
     }
@@ -452,28 +465,37 @@ pub fn render_statistics(
     ui.separator();
     ui.add_space(8.0);
 
-    // Protocol breakdown
+    // Protocol breakdown - sorted deterministically (TCP before UDP, then alphabetical)
     let mut proto_counts: std::collections::HashMap<String, usize> = HashMap::new();
     for item in connections.iter() {
         let proto = format!("{:?}", item.connection.protocol);
         *proto_counts.entry(proto).or_insert(0) += 1;
     }
 
+    // Sort: TCP first, then UDP, then alphabetical
+    let mut protos: Vec<(String, usize)> = proto_counts.into_iter().collect();
+    protos.sort_by(|a, b| {
+        let a_priority = if a.0 == "Tcp" { 0 } else if a.0 == "Udp" { 1 } else { 2 };
+        let b_priority = if b.0 == "Tcp" { 0 } else if b.0 == "Udp" { 1 } else { 2 };
+        a_priority.cmp(&b_priority).then_with(|| a.0.cmp(&b.0))
+    });
+
     ui.heading(egui::RichText::new("Protocol Distribution").color(PRIMARY).strong());
     ui.separator();
     ui.add_space(4.0);
 
-    for (proto, count) in proto_counts.iter() {
-        let pct = *count as f64 / total * 100.0;
+    for (proto, count) in protos {
+        let pct = count as f64 / total * 100.0;
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(proto).color(WHITE).size(12.0));
+            ui.label(egui::RichText::new(proto).color(theme_text_color(ui)).size(12.0));
             ui.add_space(8.0);
             let bar = egui::ProgressBar::new((pct / 100.0) as f32)
                 .fill(PRIMARY)
-                .desired_width(150.0);
+                .desired_width(150.0)
+                .rounding(egui::Rounding::same(4.0));
             ui.add(bar);
             ui.add_space(8.0);
-            ui.label(egui::RichText::new(format!("{} ({:.1}%)", count, pct)).size(11.0));
+            ui.label(egui::RichText::new(format!("{} ({:.1}%)", count, pct)).color(theme_muted_color(ui)).size(11.0));
         });
         ui.add_space(4.0);
     }
@@ -788,7 +810,23 @@ pub fn render_settings(
     ui.add_space(4.0);
 
     card_panel(ui, "Platform Info", |ui| {
-        detail_row(ui, "Platform", &format!("{:?}", platform));
+        use std::env::consts::{OS, ARCH};
+        let hostname = std::process::Command::new("hostname")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .unwrap_or_else(|| "unknown".to_string())
+            .trim()
+            .to_string();
+        let username = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_else(|_| "unknown".to_string());
+
+        detail_row(ui, "Platform", &format!("{} {}", OS, ARCH));
+        detail_row(ui, "Hostname", &hostname);
+        detail_row(ui, "Username", &username);
+        detail_row(ui, "Architecture", ARCH);
+        detail_row(ui, "OS", OS);
     });
 }
 
