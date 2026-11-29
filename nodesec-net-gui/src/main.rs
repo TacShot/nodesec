@@ -14,7 +14,7 @@ mod monitor;
 mod ui;
 mod graph;
 
-use crate::state::{FilterSettings, RootStatus};
+use crate::state::{FilterSettings, ProcessTreeItem, RootStatus};
 use nodesec_core::models::{ConnectedDevice, DeviceType};
 use dirs;
 use crate::graph::ConnectionGraph;
@@ -483,9 +483,9 @@ impl App {
                     .map(|dt| dt.format("%H:%M:%S").to_string())
                     .unwrap_or_default();
 
-                // Stable connection ID for widget IDs — group by process so selecting one
-// process selects all its connections
-                let conn_id = format!("{}", conn.process_name);
+                // Stable connection ID for widget IDs — unique per connection so each
+                // connection can be selected individually
+                                let conn_id = format!("{}:{}->{}:{}", conn.src_ip, conn.src_port, conn.dst_ip, conn.dst_port);
                 let is_selected = self.selected_connection_id.as_ref() == Some(&conn_id);
 
                 let display_name = if conn.process_name.is_empty() {
@@ -805,6 +805,25 @@ impl App {
                     self.details_selected_tab = Tab::ProcessTree;
                 }
             }
+
+        // Inline process details below the tree
+        if let Some(pid) = self.selected_process {
+            let proc = {
+                let connections = self.monitor_state.connections.lock().unwrap();
+                let procs = ProcessTreeItem::from_connections(&connections);
+                drop(connections);
+                procs.iter().find(|p| p.pid == pid).cloned()
+            };
+
+            if let Some(proc) = proc {
+                ui.add_space(20.0);
+                egui::Grid::new("proc_inline_details")
+                    .striped(true)
+                    .show(ui, |ui| {
+                        self.render_process_detail(ui, &proc);
+                    });
+            }
+        }
 
     }
 
@@ -2167,7 +2186,8 @@ impl eframe::App for App {
     });
 
         // Details pane on right side - resizable, shows details top-to-bottom per tab
-        if self.show_details_pane {
+        // Skip side panel for ProcessTree tab - it has inline details below the tree
+        if self.show_details_pane && self.selected_tab != Tab::ProcessTree {
             egui::SidePanel::right("details_pane")
                 .min_width(280.0)
                 .max_width(500.0)
