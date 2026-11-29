@@ -1,50 +1,79 @@
 nodesec - Proprietary License
-Copyright (c) 2026 Sarthak Sharma and Shagun Bhardwaj
+Copyright (c) 2026 Sarthak Sharma ("the Owner")
 
 All rights reserved.
 
 This software and associated documentation files (the "Software") are the
-proprietary property of Sarthak Sharma and Shagun Bhardwaj ("the Authors").
-The Software is protected by copyright laws and international treaty
-provisions.
+sole and exclusive property of Sarthak Sharma. The Software is protected by
+copyright laws and international treaty provisions. No part of the Software
+may be used, copied, modified, distributed, or exploited without the explicit
+prior written permission of Sarthak Sharma.
 
-1. NO RIGHT TO COPY OR DISTRIBUTE
+1. NO RIGHT TO USE WITHOUT EXPLICIT PERMISSION
 
-You may not copy, reproduce, redistribute, publish, transmit, or otherwise
-make the Software available to any third party, in whole or in part, without
-the prior written consent of the Authors.
+You may not use, install, execute, run, access, or otherwise operate the
+Software in any manner without the explicit prior written consent of Sarthak
+Sharma. Any use of the Software without such consent is unauthorized and
+constitutes copyright infringement.
 
-2. NO RIGHT TO MODIFY OR CREATE DERIVATIVE WORKS
+2. NO RIGHT TO COPY OR DISTRIBUTE
 
-You may not modify, adapt, translate, reverse engineer, decompile,
-disassemble, or create derivative works based on the Software, in whole or
-in part, without the prior written consent of the Authors.
+You may not copy, reproduce, duplicate, clone, redistribute, publish,
+transmit, circulate, upload, download, or otherwise make the Software
+available to any third party, in whole or in part, without the prior written
+consent of Sarthak Sharma. This includes making the Software available on
+public or private networks, code repositories, file-sharing services, torrent
+sites, or physical media.
 
-3. EVALUATION USE ONLY
+3. NO RIGHT TO MODIFY OR CREATE DERIVATIVE WORKS
 
-The Authors grant you a limited, non-exclusive, non-transferable, revocable
+You may not modify, adapt, translate, alter, change, reverse engineer,
+decompile, disassemble, decrypt, or create derivative works based on the
+Software, in whole or in part, without the prior written consent of Sarthak
+Sharma.
+
+4. NO RIGHT TO SUBLICENSE, SELL, RENT, OR COMMERCIALLY EXPLOIT
+
+You may not sublicense, sell, rent, lease, lend, borrow, or otherwise
+commercially exploit the Software or any portion thereof without the prior
+written consent of Sarthak Sharma.
+
+5. NO RIGHT TO TRANSFER OR ASSIGN
+
+You may not transfer, assign, or otherwise convey your rights to use the
+Software to any other person or entity without the prior written consent of
+Sarthak Sharma.
+
+6. EVALUATION USE ONLY
+
+The Owner grants you a limited, non-exclusive, non-transferable, revocable
 license to install and execute the Software solely for personal evaluation
-and internal security assessment purposes. This license terminates
-immediately if you violate any term of this agreement.
+and internal security assessment purposes on hardware that you own or
+control. This license terminates immediately if you violate any term of this
+agreement.
 
-4. NO WARRANTY
+7. NO WARRANTY
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
-THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NONINFRINGEMENT. IN NO EVENT
+SHALL SARTHAK SHARMA BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY,
+WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF,
+OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-5. TERMINATION
+8. TERMINATION
 
-This license is effective until terminated. The Authors may terminate this
+This agreement is effective until terminated. The Owner may terminate this
 license at any time without notice. Upon termination, you must cease all use
 of the Software and destroy all copies in your possession.
 
-6. GOVERNING LAW
+9. GOVERNING LAW
 
 This agreement shall be governed by the laws of the jurisdiction in which
-the Authors reside, without regard to conflict of law principles.
+Sarthak Sharma resides, without regard to conflict of law principles.
 
-For licensing inquiries, contact: sarthak01112004@gmail.com
+For licensing inquiries and explicit permission requests, contact:
+Sarthak Sharma
+Email: sarthak01112004@gmail.com
+GitHub: https://github.com/TacShot

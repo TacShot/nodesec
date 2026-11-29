@@ -389,4 +389,15 @@ Limited to 7 colors for consistent visual style:
 - **Orange** (#FFA500) - Accent, headers, active selection
 
 ## License
-Proprietary
+
+**nodesec - Proprietary License**
+
+Copyright (c) 2026 Sarthak Sharma. All rights reserved.
+
+This software and associated documentation files are the sole property of
+Sarthak Sharma. You may not use, copy, modify, distribute, sell, rent,
+license, borrow, or otherwise exploit the Software without the explicit
+prior written permission of Sarthak Sharma.
+
+For licensing inquiries and permission requests, contact:
+Sarthak Sharma - sarthak01112004@gmail.com
