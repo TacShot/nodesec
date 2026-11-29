@@ -141,54 +141,130 @@ function Get-LatestVersion {
 function Install-Dependencies {
     Write-Info 'Checking and installing system dependencies...'
 
-    # Chocolatey first on Windows — winget refuses to install Visual Studio Build Tools
-    if (Get-Command choco -ErrorAction SilentlyContinue) {
-        Write-Info 'Chocolatey found. Installing required packages via choco...'
-
-        # Install Git
-        $gitInstalled = Get-Command git -ErrorAction SilentlyContinue
-        if (-not $gitInstalled) {
-            Write-Info 'Installing Git via choco...'
-            choco install git -y 2>&1 | Out-Null
-        }
-
-        # Install Rust
-        $rustInstalled = Get-Command cargo -ErrorAction SilentlyContinue
-        if (-not $rustInstalled) {
-            Write-Info 'Installing Rust via choco...'
-            choco install rustup -y 2>&1 | Out-Null
-        }
-
-        # Install Visual Studio Build Tools (MSVC linker for cargo)
-        $vsBuildToolsPath = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
-        $vsBuildToolsInstalled = Test-Path $vsBuildToolsPath
-        if (-not $vsBuildToolsInstalled) {
-            Write-Info 'Installing Visual Studio Build Tools via choco...'
-            choco install visualstudio2022buildtools -y --package-parameters '--add Microsoft.VisualStudio.Component.VC.Tools.x86.x64' 2>&1 | Out-Null
-
-            # Wait for VS Build Tools installation to complete (race condition handling)
-            Write-Info 'Waiting for Visual Studio Build Tools installation to complete...'
-            $maxWait = 300  # 5 minutes max
-            $elapsed = 0
-            while ($elapsed -lt $maxWait) {
-                if (Test-Path $vsBuildToolsPath) {
-                    break
-                }
-                Start-Sleep -Seconds 10
-                $elapsed += 10
-            }
-
-            if (-not (Test-Path $vsBuildToolsPath)) {
-                Write-Warn 'Visual Studio Build Tools installation may still be in progress.'
-                Write-Warn 'Please complete the Visual Studio Installer UI if it is still open.'
-                Write-Warn 'Then re-run this script.'
-                exit 1
+    # Helper: check if MSVC linker (link.exe) is available
+    function Test-LinkExe {
+        $vsPaths = @(
+            'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe',
+            'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe',
+            'C:\Program Files\Microsoft Visual Studio\2019\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe',
+            'C:\Program Files (x86)\Microsoft Visual Studio\2019\BuildTools\VC\Tools\MSVC\*\bin\Hostx64\x64\link.exe'
+        )
+        foreach ($path in $vsPaths) {
+            $found = Get-ChildItem -Path $path -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($found) {
+                Write-Info ('Found MSVC linker: ' + $found.FullName)
+                return $true
             }
         }
-
-        Write-Success 'Dependencies check complete via chocolatey.'
+        return $false
     }
-    elseif (Get-Command winget -ErrorAction SilentlyContinue) {
+
+    # If link.exe already exists, skip dependency installation
+    if (Test-LinkExe) {
+        Write-Success 'MSVC linker (link.exe) already found. Skipping dependency installation.'
+        return
+    }
+
+    # Helper: install VS Build Tools via winget (more reliable than chocolatey)
+    function Install-VSBuildTools-Winget {
+        Write-Info 'Attempting to install Visual Studio Build Tools via winget...'
+        try {
+            winget install --id Microsoft.VisualStudio.2022.BuildTools -e --accept-package-agreements --accept-source-agreements --add 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' --add 'Microsoft.VisualStudio.Component.Windows10SDK.19041' 2>&1 | Out-Null
+        }
+        catch {
+            Write-Warn 'winget install for VS Build Tools failed: ' + $_.Exception.Message
+        }
+
+        # Wait up to 10 minutes for link.exe to appear
+        Write-Info 'Waiting up to 10 minutes for Visual Studio Build Tools to complete...'
+        $maxWait = 600
+        $elapsed = 0
+        while ($elapsed -lt $maxWait) {
+            if (Test-LinkExe) {
+                Write-Success 'Visual Studio Build Tools installed successfully.'
+                return $true
+            }
+            Start-Sleep -Seconds 15
+            $elapsed += 15
+        }
+        Write-Warn 'VS Build Tools installation did not complete within 10 minutes.'
+        return $false
+    }
+
+    # Helper: install VS Build Tools via chocolatey
+    function Install-VSBuildTools-Choco {
+        Write-Info 'Attempting to install Visual Studio Build Tools via chocolatey...'
+        try {
+            choco install visualstudio2022buildtools -y --package-parameters '--add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows10SDK.19041' 2>&1 | Out-Null
+        }
+        catch {
+            Write-Warn 'choco install for VS Build Tools failed: ' + $_.Exception.Message
+        }
+
+        # Wait up to 10 minutes
+        Write-Info 'Waiting up to 10 minutes for Visual Studio Build Tools to complete...'
+        $maxWait = 600
+        $elapsed = 0
+        while ($elapsed -lt $maxWait) {
+            if (Test-LinkExe) {
+                Write-Success 'Visual Studio Build Tools installed successfully.'
+                return $true
+            }
+            Start-Sleep -Seconds 15
+            $elapsed += 15
+        }
+        Write-Warn 'VS Build Tools installation did not complete within 10 minutes.'
+        return $false
+    }
+
+    # Helper: download and run standalone Build Tools installer from Microsoft
+    function Install-VSBuildTools-Standalone {
+        Write-Info 'Downloading Visual Studio Build Tools standalone installer from Microsoft...'
+        $vsInstallerUrl = 'https://aka.ms/vs/17/release/vs_buildtools.exe'
+        $vsInstallerPath = Join-Path $env:TEMP 'vs_buildtools.exe'
+
+        try {
+            Invoke-WebRequest -Uri $vsInstallerUrl -OutFile $vsInstallerPath -UseBasicParsing -ErrorAction Stop
+            Write-Info 'Downloaded VS Build Tools installer to: ' + $vsInstallerPath
+        }
+        catch {
+            Write-Error 'Failed to download VS Build Tools installer: ' + $_.Exception.Message
+            return $false
+        }
+
+        Write-Info 'Running VS Build Tools installer (this may require administrator privileges)...'
+        try {
+            $process = Start-Process -FilePath $vsInstallerPath -ArgumentList '--quiet', '--norestart', '--wait', '--add', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '--add', 'Microsoft.VisualStudio.Component.Windows10SDK.19041' -PassThru -ErrorAction Stop
+            $process.WaitForExit()
+            if ($process.ExitCode -eq 0) {
+                Write-Success 'VS Build Tools installer completed successfully.'
+            }
+            else {
+                Write-Warn 'VS Build Tools installer exited with code: ' + $process.ExitCode
+            }
+        }
+        catch {
+            Write-Warn 'VS Build Tools installer failed: ' + $_.Exception.Message
+        }
+
+        # Wait up to 10 minutes
+        Write-Info 'Waiting up to 10 minutes for VS Build Tools installation to finalize...'
+        $maxWait = 600
+        $elapsed = 0
+        while ($elapsed -lt $maxWait) {
+            if (Test-LinkExe) {
+                Write-Success 'Visual Studio Build Tools installed successfully.'
+                return $true
+            }
+            Start-Sleep -Seconds 15
+            $elapsed += 15
+        }
+        Write-Warn 'VS Build Tools installation did not complete within 10 minutes.'
+        return $false
+    }
+
+    # Try package managers in order: winget first (most reliable for VS Build Tools), then chocolatey
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Info 'winget found. Installing required packages via winget...'
 
         # Install Git
@@ -205,34 +281,85 @@ function Install-Dependencies {
             winget install --id Rustlang.Rustup -e --accept-package-agreements --accept-source-agreements 2>&1 | Out-Null
         }
 
-        # Install Visual Studio Build Tools (MSVC linker) — winget often fails on VS Build Tools
-        $vsBuildToolsPath = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
-        $vsBuildToolsInstalled = Test-Path $vsBuildToolsPath
-        if (-not $vsBuildToolsInstalled) {
-            Write-Info 'Installing Visual Studio Build Tools via winget...'
-            winget install --id Microsoft.VisualStudio.2022.BuildTools -e --accept-package-agreements --accept-source-agreements --add 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' 2>&1 | Out-Null
-
-            # Wait for VS Build Tools installation to complete (race condition handling)
-            Write-Info 'Waiting for Visual Studio Build Tools installation to complete...'
-            $maxWait = 300  # 5 minutes max
-            $elapsed = 0
-            while ($elapsed -lt $maxWait) {
-                if (Test-Path $vsBuildToolsPath) {
-                    break
+        # Install Visual Studio Build Tools via winget
+        if (-not (Test-LinkExe)) {
+            $vsInstalled = Install-VSBuildTools-Winget
+            if (-not $vsInstalled) {
+                # Fall back to chocolatey
+                if (Get-Command choco -ErrorAction SilentlyContinue) {
+                    Write-Info 'winget failed for VS Build Tools. Trying chocolatey...'
+                    $vsInstalled = Install-VSBuildTools-Choco
                 }
-                Start-Sleep -Seconds 10
-                $elapsed += 10
             }
+            if (-not $vsInstalled) {
+                # Last resort: standalone installer
+                Write-Info 'Package managers failed for VS Build Tools. Trying standalone installer...'
+                $vsInstalled = Install-VSBuildTools-Standalone
+            }
+            if (-not $vsInstalled) {
+                Write-Error '==============================================================================='
+                Write-Error 'VISUAL STUDIO BUILD TOOLS NOT INSTALLED'
+                Write-Error '==============================================================================='
+                Write-Error 'nodesec requires the MSVC linker (link.exe) to build on Windows.'
+                Write-Error ''
+                Write-Error 'Please install Visual Studio Build Tools 2022 manually:'
+                Write-Error '  https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022'
+                Write-Error ''
+                Write-Error 'Ensure you select these components:'
+                Write-Error '  - "C++ build tools" workload'
+                Write-Error '  - "Windows 10 SDK" (or latest)'
+                Write-Error ''
+                Write-Error 'After installation, re-run this script.'
+                Write-Error '==============================================================================='
+                exit 1
+            }
+        }
+    }
+    elseif (Get-Command choco -ErrorAction SilentlyContinue) {
+        Write-Info 'Chocolatey found. Installing required packages via choco...'
 
-            if (-not (Test-Path $vsBuildToolsPath)) {
-                Write-Warn 'Visual Studio Build Tools installation may still be in progress via winget.'
-                Write-Warn 'Please complete the Visual Studio Installer UI if it is still open.'
-                Write-Warn 'Then re-run this script.'
+        # Install Git
+        $gitInstalled = Get-Command git -ErrorAction SilentlyContinue
+        if (-not $gitInstalled) {
+            Write-Info 'Installing Git via choco...'
+            choco install git -y 2>&1 | Out-Null
+        }
+
+        # Install Rust
+        $rustInstalled = Get-Command cargo -ErrorAction SilentlyContinue
+        if (-not $rustInstalled) {
+            Write-Info 'Installing Rust via choco...'
+            choco install rustup -y 2>&1 | Out-Null
+        }
+
+        # Install Visual Studio Build Tools via chocolatey
+        if (-not (Test-LinkExe)) {
+            $vsInstalled = Install-VSBuildTools-Choco
+            if (-not $vsInstalled) {
+                # Fall back to standalone installer
+                Write-Info 'Chocolatey failed for VS Build Tools. Trying standalone installer...'
+                $vsInstalled = Install-VSBuildTools-Standalone
+            }
+            if (-not $vsInstalled) {
+                Write-Error '==============================================================================='
+                Write-Error 'VISUAL STUDIO BUILD TOOLS NOT INSTALLED'
+                Write-Error '==============================================================================='
+                Write-Error 'nodesec requires the MSVC linker (link.exe) to build on Windows.'
+                Write-Error ''
+                Write-Error 'Please install Visual Studio Build Tools 2022 manually:'
+                Write-Error '  https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022'
+                Write-Error ''
+                Write-Error 'Ensure you select these components:'
+                Write-Error '  - "C++ build tools" workload'
+                Write-Error '  - "Windows 10 SDK" (or latest)'
+                Write-Error ''
+                Write-Error 'After installation, re-run this script.'
+                Write-Error '==============================================================================='
                 exit 1
             }
         }
 
-        Write-Success 'Dependencies check complete via winget.'
+        Write-Success 'Dependencies check complete via chocolatey.'
     }
     elseif (Get-Command scoop -ErrorAction SilentlyContinue) {
         Write-Info 'Scoop found. Installing required packages via scoop...'
@@ -251,12 +378,34 @@ function Install-Dependencies {
             scoop install rust 2>&1 | Out-Null
         }
 
-        Write-Warn 'Scoop does not provide Visual Studio Build Tools. Please install manually from https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022'
+        # Scoop doesn't provide VS Build Tools - try standalone installer
+        if (-not (Test-LinkExe)) {
+            Write-Warn 'Scoop does not provide Visual Studio Build Tools.'
+            $vsInstalled = Install-VSBuildTools-Standalone
+            if (-not $vsInstalled) {
+                Write-Error '==============================================================================='
+                Write-Error 'VISUAL STUDIO BUILD TOOLS NOT INSTALLED'
+                Write-Error '==============================================================================='
+                Write-Error 'nodesec requires the MSVC linker (link.exe) to build on Windows.'
+                Write-Error ''
+                Write-Error 'Please install Visual Studio Build Tools 2022 manually:'
+                Write-Error '  https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022'
+                Write-Error ''
+                Write-Error 'Ensure you select these components:'
+                Write-Error '  - "C++ build tools" workload'
+                Write-Error '  - "Windows 10 SDK" (or latest)'
+                Write-Error ''
+                Write-Error 'After installation, re-run this script.'
+                Write-Error '==============================================================================='
+                exit 1
+            }
+        }
+
         Write-Success 'Dependencies check complete via scoop.'
     }
     else {
         Write-Warn 'No package manager found (winget/choco/scoop).'
-        Write-Info 'Installing chocolatey package manager...'
+        Write-Info 'Installing chocolatey package manager (preferred on Windows)...'
         Set-ExecutionPolicy Bypass -Scope Process -Force
         [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
         Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
@@ -264,33 +413,41 @@ function Install-Dependencies {
             Write-Error 'Chocolatey installation failed. Please install manually: https://chocolatey.org/install'
             exit 1
         }
-        Write-Info 'chocolatey installed. Installing required packages via choco...'
-        choco install git -y 2>&1 | Out-Null
-        choco install rustup -y 2>&1 | Out-Null
 
-        # Install Visual Studio Build Tools via choco
-        $vsBuildToolsPath = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat'
-        $vsBuildToolsInstalled = Test-Path $vsBuildToolsPath
-        if (-not $vsBuildToolsInstalled) {
-            Write-Info 'Installing Visual Studio Build Tools via choco...'
-            choco install visualstudio2022buildtools -y --package-parameters '--add Microsoft.VisualStudio.Component.VC.Tools.x86.x64' 2>&1 | Out-Null
+        # Retry with chocolatey
+        $gitInstalled = Get-Command git -ErrorAction SilentlyContinue
+        if (-not $gitInstalled) {
+            Write-Info 'Installing Git via choco...'
+            choco install git -y 2>&1 | Out-Null
+        }
 
-            # Wait for VS Build Tools installation to complete (race condition handling)
-            Write-Info 'Waiting for Visual Studio Build Tools installation to complete...'
-            $maxWait = 300  # 5 minutes max
-            $elapsed = 0
-            while ($elapsed -lt $maxWait) {
-                if (Test-Path $vsBuildToolsPath) {
-                    break
-                }
-                Start-Sleep -Seconds 10
-                $elapsed += 10
+        $rustInstalled = Get-Command cargo -ErrorAction SilentlyContinue
+        if (-not $rustInstalled) {
+            Write-Info 'Installing Rust via choco...'
+            choco install rustup -y 2>&1 | Out-Null
+        }
+
+        if (-not (Test-LinkExe)) {
+            $vsInstalled = Install-VSBuildTools-Choco
+            if (-not $vsInstalled) {
+                Write-Info 'Chocolatey failed for VS Build Tools. Trying standalone installer...'
+                $vsInstalled = Install-VSBuildTools-Standalone
             }
-
-            if (-not (Test-Path $vsBuildToolsPath)) {
-                Write-Warn 'Visual Studio Build Tools installation may still be in progress.'
-                Write-Warn 'Please complete the Visual Studio Installer UI if it is still open.'
-                Write-Warn 'Then re-run this script.'
+            if (-not $vsInstalled) {
+                Write-Error '==============================================================================='
+                Write-Error 'VISUAL STUDIO BUILD TOOLS NOT INSTALLED'
+                Write-Error '==============================================================================='
+                Write-Error 'nodesec requires the MSVC linker (link.exe) to build on Windows.'
+                Write-Error ''
+                Write-Error 'Please install Visual Studio Build Tools 2022 manually:'
+                Write-Error '  https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022'
+                Write-Error ''
+                Write-Error 'Ensure you select these components:'
+                Write-Error '  - "C++ build tools" workload'
+                Write-Error '  - "Windows 10 SDK" (or latest)'
+                Write-Error ''
+                Write-Error 'After installation, re-run this script.'
+                Write-Error '==============================================================================='
                 exit 1
             }
         }
