@@ -2245,27 +2245,6 @@ impl eframe::App for App {
                             ui.add_space(16.0);
                         }
 
-                        // Prominent warning banner when not root
-                        #[cfg(target_os = "macos")]
-                        {
-                            let is_root = unsafe { libc::geteuid() == 0 };
-                            if !is_root {
-                                ui.add_space(8.0);
-                                ui.label(
-                                    egui::RichText::new("⚠ ROOT REQUIRED: Mail, WhatsApp, and other apps are hidden without root privileges")
-                                        .color(RED)
-                                        .size(10.0)
-                                        .strong(),
-                                );
-                                ui.label(
-                                    egui::RichText::new("Click [Root: OFF] above to request administrator privileges for full process detection and threat scoring.")
-                                        .color(TEXT_MUTED)
-                                        .size(9.0),
-                                );
-                                ui.add_space(4.0);
-                            }
-                        }
-
                         if ui.button("Quit").clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
