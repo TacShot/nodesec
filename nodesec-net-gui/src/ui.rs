@@ -781,7 +781,7 @@ pub fn render_settings(
             ui.add_space(4.0);
 
             egui::Grid::new("ignore_processes_grid").num_columns(7).striped(true).show(ui, |ui| {
-                ui.label(egui::RichText::new("Sel").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("Action").color(PRIMARY).strong().size(10.0));
                 ui.label(egui::RichText::new("Process").color(PRIMARY).strong().size(10.0));
                 ui.label(egui::RichText::new("PID").color(PRIMARY).strong().size(10.0));
                 ui.label(egui::RichText::new("Source").color(PRIMARY).strong().size(10.0));
@@ -794,7 +794,27 @@ pub fn render_settings(
                     let conn = &item.connection;
                     let threat_color = item.threat_level.color();
 
-                    ui.label(""); // selection column
+                    // Add to Ignore button
+                    let proc_key = format!("{}:{}", conn.process_name, conn.pid);
+                    let already_ignored = settings.ignore_rules.iter().any(|r| {
+                        r.process_name.as_deref() == Some(conn.process_name.as_str())
+                            && r.pid == Some(conn.pid)
+                    });
+
+                    if ui.button(if already_ignored { "Ignored" } else { "Add Ignore" }).clicked() {
+                        settings.ignore_rules.push(crate::state::IgnoreRule {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            process_name: Some(conn.process_name.clone()),
+                            process_path: conn.process_path.clone(),
+                            pid: Some(conn.pid),
+                            port: Some(conn.dst_port),
+                            ip: Some(conn.dst_ip.to_string()),
+                            protocol: Some(conn.protocol.clone()),
+                            created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                            description: format!("Ignore process: {} (PID: {})", conn.process_name, conn.pid),
+                        });
+                    }
+
                     ui.label(egui::RichText::new(&conn.process_name).color(theme_text_color(ui)).size(10.0));
                     ui.label(egui::RichText::new(conn.pid.to_string()).color(theme_text_color(ui)).size(10.0));
                     ui.label(egui::RichText::new(conn.src_ip.to_string()).color(theme_text_color(ui)).size(10.0));
