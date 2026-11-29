@@ -367,6 +367,43 @@ pub fn render_connection_detail_topdown(
         ui.add_space(8.0);
         ui.label(egui::RichText::new("Established").color(theme_text_color(ui)).size(10.0));
     });
+    ui.add_space(4.0);
+
+    // Domain / Reverse DNS info for external connections
+    if !dst_ip.is_loopback() && !dst_ip.is_multicast() {
+        ui.label(egui::RichText::new("Domain Resolution").color(PRIMARY).strong());
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("Reverse DNS: Not available (blocking lookup)").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(4.0);
+
+        // Common well-known ports mapping to likely services
+        let likely_service = match conn.dst_port {
+            80 => "HTTP",
+            443 => "HTTPS",
+            22 => "SSH",
+            21 => "FTP",
+            25 => "SMTP",
+            53 => "DNS",
+            110 => "POP3",
+            143 => "IMAP",
+            3306 => "MySQL",
+            5432 => "PostgreSQL",
+            6379 => "Redis",
+            27017 => "MongoDB",
+            3389 => "RDP",
+            5900 => "VNC",
+            445 => "SMB",
+            135 => "MS-RPC",
+            139 => "NetBIOS",
+            _ => "Unknown",
+        };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Likely Service:").color(theme_muted_color(ui)).size(10.0));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(likely_service).color(theme_text_color(ui)).size(10.0));
+        });
+        ui.add_space(4.0);
+    }
 
     ui.separator();
     ui.add_space(4.0);

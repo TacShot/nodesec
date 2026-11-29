@@ -97,28 +97,32 @@ pub fn start_monitoring(
             };
 
             for event in events {
-                // Apply threat detection
-                let threat_score = {
-                    let mut detector = monitor_state.threat_detector.lock().unwrap();
-                    detector.analyze(&mut event.clone())
-                };
-                let threat_level = crate::state::threat_level_from_score(threat_score);
-                let is_suspicious = threat_score >= 50;
+            let mut event = event;
+            // Apply threat detection
+            let threat_score = {
+                let mut detector = monitor_state.threat_detector.lock().unwrap();
+                detector.analyze(&mut event.clone())
+            };
+            let threat_level = crate::state::threat_level_from_score(threat_score);
+            let is_suspicious = threat_score >= 50;
 
-                // Add to connections
-                {
-                    let mut conns = connections.lock().unwrap();
-                    conns.insert(0, crate::state::ConnectionItem {
-                        connection: event.clone(),
-                        threat_level,
-                    });
-                    if conns.len() > 1000 {
-                        conns.truncate(1000);
-                    }
+            // Store threat score on the event before inserting
+            event.threat_score = threat_score;
+
+            // Add to connections
+            {
+                let mut conns = connections.lock().unwrap();
+                conns.insert(0, crate::state::ConnectionItem {
+                    connection: event.clone(),
+                    threat_level,
+                });
+                if conns.len() > 1000 {
+                    conns.truncate(1000);
                 }
+            }
 
-                // Add alert if suspicious
-                if is_suspicious {
+            // Add alert if suspicious
+            if is_suspicious {
                     let alert = crate::state::AlertEntry {
                         timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
                         process_name: event.process_name.clone(),

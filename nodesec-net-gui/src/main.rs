@@ -295,6 +295,20 @@ impl App {
 
             ui.separator();
 
+            // Filter box for connections
+            ui.label(egui::RichText::new("Filter:").color(TEXT_MUTED).size(10.0));
+            ui.add_space(4.0);
+            ui.text_edit_singleline(&mut self.filter.process_name);
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new("PID:").color(TEXT_MUTED).size(10.0));
+            ui.add_space(4.0);
+            let mut pid_str = self.filter.pid.map(|p| p.to_string()).unwrap_or_default();
+            if ui.text_edit_singleline(&mut pid_str).changed() {
+                self.filter.pid = pid_str.parse().ok();
+            }
+            ui.add_space(8.0);
+            ui.checkbox(&mut self.filter.only_suspicious, "Suspicious Only");
+
             if !self.filter.process_name.is_empty() || self.filter.pid.is_some() || self.filter.only_suspicious {
                 ui.label(egui::RichText::new("Filters Active").color(YELLOW));
             }
@@ -2292,24 +2306,62 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             "Nodesec Network Monitor",
             options,
             Box::new(|cc| {
-                // Configure fonts to support Unicode/emoji characters
+                // Configure fonts for better text rendering
                 let mut fonts = egui::FontDefinitions::default();
 
-                // On macOS, use SF Pro + Apple Color Emoji
+                // Add system monospace font for clear text rendering
                 #[cfg(target_os = "macos")]
                 {
+                    // Try JetBrains Mono, then Menlo, then Courier
+                    for path in [
+                        "/Library/Fonts/JetBrainsMono.ttf",
+                        "/System/Library/Fonts/Supplemental/Courier New.ttf",
+                        "/System/Library/Fonts/Menlo.ttc",
+                    ] {
+                        if let Ok(data) = std::fs::read(path) {
+                            fonts.font_data.insert("mono".to_owned(), egui::FontData::from_owned(data));
+                            fonts.families
+                                .entry(egui::FontFamily::Proportional)
+                                .or_default()
+                                .insert(0, "mono".to_owned());
+                            fonts.families
+                                .entry(egui::FontFamily::Monospace)
+                                .or_default()
+                                .push("mono".to_owned());
+                            break;
+                        }
+                    }
+                    // Add emoji font
                     if let Ok(data) = std::fs::read("/System/Library/Fonts/Supplemental/Apple Color Emoji.ttf") {
                         fonts.font_data.insert("emoji".to_owned(), egui::FontData::from_owned(data));
                         fonts.families
                             .entry(egui::FontFamily::Proportional)
                             .or_default()
-                            .insert(0, "emoji".to_owned());
+                            .insert(1, "emoji".to_owned());
                     }
                 }
 
                 #[cfg(target_os = "linux")]
                 {
-                    // Try Noto Color Emoji on Linux
+                    // Try DejaVu Sans Mono, then Noto Sans Mono
+                    for path in [
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+                    ] {
+                        if let Ok(data) = std::fs::read(path) {
+                            fonts.font_data.insert("mono".to_owned(), egui::FontData::from_owned(data));
+                            fonts.families
+                                .entry(egui::FontFamily::Proportional)
+                                .or_default()
+                                .insert(0, "mono".to_owned());
+                            fonts.families
+                                .entry(egui::FontFamily::Monospace)
+                                .or_default()
+                                .push("mono".to_owned());
+                            break;
+                        }
+                    }
+                    // Add emoji font
                     for path in [
                         "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
                         "/usr/share/fonts/opentype/noto/NotoColorEmoji.ttf",
@@ -2319,7 +2371,7 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
                             fonts.families
                                 .entry(egui::FontFamily::Proportional)
                                 .or_default()
-                                .insert(0, "emoji".to_owned());
+                                .insert(1, "emoji".to_owned());
                             break;
                         }
                     }
@@ -2327,13 +2379,31 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
 
                 #[cfg(target_os = "windows")]
                 {
+                    // Try Consolas, then Courier New
+                    for path in [
+                        "C:\\Windows\\Fonts\\consola.ttf",
+                        "C:\\Windows\\Fonts\\cour.ttf",
+                    ] {
+                        if let Ok(data) = std::fs::read(path) {
+                            fonts.font_data.insert("mono".to_owned(), egui::FontData::from_owned(data));
+                            fonts.families
+                                .entry(egui::FontFamily::Proportional)
+                                .or_default()
+                                .insert(0, "mono".to_owned());
+                            fonts.families
+                                .entry(egui::FontFamily::Monospace)
+                                .or_default()
+                                .push("mono".to_owned());
+                            break;
+                        }
+                    }
                     // Windows 10+ has Segoe UI Emoji
                     if let Ok(data) = std::fs::read("C:\\Windows\\Fonts\\seguiemj.ttf") {
                         fonts.font_data.insert("emoji".to_owned(), egui::FontData::from_owned(data));
                         fonts.families
                             .entry(egui::FontFamily::Proportional)
                             .or_default()
-                            .insert(0, "emoji".to_owned());
+                            .insert(1, "emoji".to_owned());
                     }
                 }
 
