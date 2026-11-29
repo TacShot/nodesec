@@ -437,14 +437,16 @@ pub fn render_connection_detail(
 }
 
 /// Render alerts panel with QRadar styling
-pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorState) {
+/// Render alerts panel with QRadar styling
+/// Returns Option<usize> - index of alert whose "View Details" was clicked
+pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorState) -> Option<usize> {
     let alerts_data = {
         let alerts = monitor_state.alerts.lock().unwrap();
         if alerts.is_empty() {
             ui.centered_and_justified(|ui| {
                 ui.label(egui::RichText::new("No alerts").color(TEXT_MUTED));
             });
-            return;
+            return None;
         }
         alerts.clone()
     };
@@ -453,6 +455,7 @@ pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorSta
     let mut to_terminate: Vec<usize> = Vec::new();
     let mut to_block_ip: Vec<usize> = Vec::new();
     let mut to_block_port: Vec<usize> = Vec::new();
+    let mut view_details: Option<usize> = None;
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         for (i, alert) in alerts_data.iter().enumerate() {
@@ -472,6 +475,9 @@ pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorSta
                         alert.threat_score
                     )).color(threat_color));
                     ui.add_space(8.0);
+                    if ui.button("View Details").clicked() {
+                        view_details = Some(i);
+                    }
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -492,6 +498,7 @@ pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorSta
         }
     });
 
+    // Execute actions after egui rendering (lock released)
     for &i in &to_terminate {
         monitor_state.terminate_alert_process(i);
     }
@@ -504,6 +511,8 @@ pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorSta
     for &i in &to_dismiss {
         monitor_state.dismiss_alert(i);
     }
+
+    view_details
 }
 
 /// Render statistics panel with QRadar styling

@@ -1193,7 +1193,35 @@ impl App {
         }
     }
     fn render_alerts(&mut self, ui: &mut egui::Ui) {
-        crate::ui::render_alerts(ui, &*self.monitor_state);
+        if let Some(alert_idx) = crate::ui::render_alerts(ui, &*self.monitor_state) {
+            // Get the alert data and populate details pane
+            let alerts = self.monitor_state.alerts.lock().unwrap();
+            if let Some(alert) = alerts.iter().nth(alert_idx) {
+                if !alert.dismissed {
+                    let synthetic_conn = nodesec_core::models::NetworkConnection {
+                        pid: alert.pid,
+                        src_ip: "0.0.0.0".parse().unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+                        dst_ip: alert.dst_ip.parse().unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED)),
+                        src_port: 0,
+                        dst_port: alert.dst_port,
+                        protocol: nodesec_core::models::NetworkProtocol::Tcp,
+                        process_name: alert.process_name.clone(),
+                        process_path: None,
+                        command_line: None,
+                        user: None,
+                        timestamp: chrono::DateTime::parse_from_rfc3339(&alert.timestamp)
+                            .ok()
+                            .and_then(|dt| dt.timestamp().try_into().ok())
+                            .unwrap_or(0),
+                        threat_score: alert.threat_score,
+                        is_suspicious: alert.threat_score >= 50,
+                    };
+                    self.details_selected_conn = Some(synthetic_conn);
+                    self.details_selected_tab = Tab::Alerts;
+                }
+            }
+            drop(alerts);
+        }
     }
 
     fn render_statistics(&mut self, ui: &mut egui::Ui) {
