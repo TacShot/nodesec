@@ -71,6 +71,12 @@ pub struct ConnectionStats {
     pub bytes_received: u64,
 }
 
+impl ConnectionStats {
+    pub fn reset(&mut self) {
+        *self = ConnectionStats::default();
+    }
+}
+
 /// Process tree item for hierarchical display
 #[derive(Debug, Clone)]
 pub struct ProcessTreeItem {

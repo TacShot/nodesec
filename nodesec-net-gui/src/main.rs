@@ -289,6 +289,8 @@ impl App {
                 self.monitor_state.alerts.lock().unwrap().clear();
                 self.connection_history.lock().unwrap().clear();
                 self.threat_history.lock().unwrap().clear();
+                // Reset stats so dashboard doesn't show stale counts
+                self.monitor_state.stats.lock().unwrap().reset();
                 self.selected_connection_id = None;
                 self.details_selected_conn = None;
             }
@@ -994,6 +996,115 @@ impl App {
 
         // Set minimum scrollable size
         ui.set_min_size(egui::vec2(x, available.height()));
+    }
+
+    fn render_application_list(&mut self, ui: &mut egui::Ui) {
+        ui.heading(egui::RichText::new("Application List").color(ORANGE).strong());
+        ui.separator();
+        ui.add_space(4.0);
+
+        ui.label(egui::RichText::new("Applications with network connections").color(GRAY).size(11.0));
+        ui.add_space(8.0);
+
+        let connections = self.monitor_state.connections.lock().unwrap();
+        let terminated = self.monitor_state.terminated_pids.lock().unwrap().clone();
+
+        // Group connections by process name (clone into owned data to avoid borrow issues)
+        use std::collections::HashMap;
+        let mut app_map: HashMap<String, Vec<crate::state::ConnectionItem>> = HashMap::new();
+        for item in connections.iter() {
+            if terminated.contains(&item.connection.pid) {
+                continue;
+            }
+            let key = if item.connection.process_name.is_empty() {
+                "unknown".to_string()
+            } else {
+                item.connection.process_name.clone()
+            };
+            app_map.entry(key).or_default().push(item.clone());
+        }
+        drop(connections);
+
+        if app_map.is_empty() {
+            ui.centered_and_justified(|ui| {
+                ui.label(egui::RichText::new("No applications with network connections captured yet.").color(GRAY));
+            });
+            return;
+        }
+
+        // Sort by threat score (max threat in app) descending
+        let mut apps: Vec<(String, Vec<crate::state::ConnectionItem>, u8)> = app_map
+            .into_iter()
+            .map(|(name, conns)| {
+                let max_threat = conns.iter().map(|c| c.connection.threat_score).max().unwrap_or(0);
+                (name, conns, max_threat)
+            })
+            .collect();
+        apps.sort_by(|a, b| b.2.cmp(&a.2));
+
+        // Summary count
+        ui.label(
+            egui::RichText::new(format!("{} application(s) with network activity", apps.len()))
+                .color(WHITE)
+                .strong(),
+        );
+        ui.add_space(8.0);
+
+        for (name, conns, max_threat) in apps {
+            let threat_color = match max_threat {
+                0..=25 => GREEN,
+                26..=49 => YELLOW,
+                50..=74 => ORANGE,
+                75..=89 => egui::Color32::from_rgb(255, 100, 100),
+                _ => RED,
+            };
+
+            // Get unique destination IPs
+            let mut dest_ips: Vec<&std::net::IpAddr> = conns.iter().map(|c| &c.connection.dst_ip).collect();
+            dest_ips.sort();
+            dest_ips.dedup();
+
+            // Get unique destination ports
+            let mut dest_ports: Vec<u16> = conns.iter().map(|c| c.connection.dst_port).collect();
+            dest_ports.sort();
+            dest_ports.dedup();
+
+            ui.group(|ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    // App name and threat score
+                    ui.label(
+                        egui::RichText::new(&name)
+                            .color(threat_color)
+                            .size(13.0)
+                            .strong(),
+                    );
+                    ui.add_space(16.0);
+                    ui.colored_label(
+                        threat_color,
+                        egui::RichText::new(format!("Threat: {}", max_threat)).size(11.0),
+                    );
+                    ui.add_space(16.0);
+                    ui.label(
+                        egui::RichText::new(format!("{} conns", conns.len()))
+                            .color(TEXT_MUTED)
+                            .size(11.0),
+                    );
+                });
+
+                // Destinations
+                let dest_str: Vec<String> = dest_ips.iter().map(|ip| ip.to_string()).collect();
+                ui.label(egui::RichText::new("Destinations:").color(TEXT_MUTED).size(10.0));
+                ui.label(egui::RichText::new(dest_str.join(", ")).color(WHITE).size(11.0));
+
+                // Ports
+                let port_str: Vec<String> = dest_ports.iter().map(|p| p.to_string()).collect();
+                ui.label(egui::RichText::new("Ports:").color(TEXT_MUTED).size(10.0));
+                ui.label(egui::RichText::new(port_str.join(", ")).color(WHITE).size(11.0));
+
+                ui.add_space(4.0);
+            });
+        }
     }
 
     fn render_devices(&mut self, ui: &mut egui::Ui) {
@@ -2071,7 +2182,7 @@ impl eframe::App for App {
                         }
                         ui.add_space(16.0);
 
-                        // Root privilege toggle button (macOS only)
+                        // Root privilege toggle button (macOS only) - prominent warning when off
                         #[cfg(target_os = "macos")]
                         {
                             let is_root = unsafe { libc::geteuid() == 0 };
@@ -2079,18 +2190,19 @@ impl eframe::App for App {
                             if *root_status == RootStatus::Unknown {
                                 *root_status = if is_root { RootStatus::On } else { RootStatus::Off };
                             }
-                            let (root_text, root_color) = match *root_status {
-                                RootStatus::On => ("[Root: ON]".to_string(), GREEN),
-                                RootStatus::Off => ("[Root: OFF]".to_string(), RED),
-                                RootStatus::Requesting => ("[Requesting...]".to_string(), YELLOW),
-                                RootStatus::Unknown => ("[Root: ?]".to_string(), text_color),
+                            let (root_text, root_color, root_fill) = match *root_status {
+                                RootStatus::On => ("[Root: ON]".to_string(), GREEN, bg_color.linear_multiply(0.3)),
+                                RootStatus::Off => ("[Root: OFF]".to_string(), RED, RED.linear_multiply(0.2)),
+                                RootStatus::Requesting => ("[Requesting...]".to_string(), YELLOW, YELLOW.linear_multiply(0.2)),
+                                RootStatus::Unknown => ("[Root: ?]".to_string(), text_color, bg_color.linear_multiply(0.85)),
                             };
                             drop(root_status);
                             let btn = egui::Button::new(
-                                egui::RichText::new(&root_text).color(root_color).size(11.0).strong(),
+                                egui::RichText::new(&root_text).color(root_color).size(13.0).strong(),
                             )
-                            .fill(bg_color.linear_multiply(0.85))
-                            .rounding(egui::Rounding::same(4.0));
+                            .fill(root_fill)
+                            .rounding(egui::Rounding::same(6.0))
+                            .min_size(egui::vec2(100.0, 30.0));
                             if ui.add(btn).clicked() {
                                 if is_root {
                                     let mut rs = self.monitor_state.root_status.lock().unwrap();
@@ -2103,6 +2215,27 @@ impl eframe::App for App {
                                 }
                             }
                             ui.add_space(16.0);
+                        }
+
+                        // Prominent warning banner when not root
+                        #[cfg(target_os = "macos")]
+                        {
+                            let is_root = unsafe { libc::geteuid() == 0 };
+                            if !is_root {
+                                ui.add_space(8.0);
+                                ui.label(
+                                    egui::RichText::new("⚠ ROOT REQUIRED: Mail, WhatsApp, and other apps are hidden without root privileges")
+                                        .color(RED)
+                                        .size(10.0)
+                                        .strong(),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Click [Root: OFF] above to request administrator privileges for full process detection and threat scoring.")
+                                        .color(TEXT_MUTED)
+                                        .size(9.0),
+                                );
+                                ui.add_space(4.0);
+                            }
                         }
 
                         if ui.button("Quit").clicked() {
@@ -2154,7 +2287,7 @@ impl eframe::App for App {
                 Tab::Dashboard => self.render_dashboard(ui),
                 Tab::Connections => self.render_connections(ui),
                 Tab::ProcessTree => self.render_process_tree(ui),
-                Tab::ConnectionGraph => self.render_connection_graph(ui),
+                Tab::ConnectionGraph => self.render_application_list(ui),
                 Tab::Alerts => self.render_alerts(ui),
                 Tab::Statistics => self.render_statistics(ui),
                 Tab::Audit => self.render_audit(ui),
