@@ -131,6 +131,9 @@ impl ProcessTreeItem {
     }
 }
 
+/// Maximum number of connections to keep in memory
+pub const MAX_CONNECTIONS: usize = 10000;
+
 /// Filter settings for connections
 #[derive(Debug, Clone, Default)]
 pub struct FilterSettings {

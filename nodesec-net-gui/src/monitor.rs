@@ -116,9 +116,9 @@ pub fn start_monitoring(
                     connection: event.clone(),
                     threat_level,
                 });
-                if conns.len() > 1000 {
-                    conns.truncate(1000);
-                }
+                if conns.len() > crate::state::MAX_CONNECTIONS {
+                conns.truncate(crate::state::MAX_CONNECTIONS);
+            }
             }
 
             // Add alert if suspicious

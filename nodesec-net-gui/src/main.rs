@@ -58,7 +58,7 @@ impl Tab {
             Tab::Dashboard => "Dashboard",
             Tab::Connections => "Connections",
             Tab::ProcessTree => "Process Tree",
-            Tab::ConnectionGraph => "Graph",
+            Tab::ConnectionGraph => "Application List",
             Tab::Alerts => "Alerts",
             Tab::Statistics => "Statistics",
             Tab::Audit => "Audit",
@@ -483,8 +483,9 @@ impl App {
                     .map(|dt| dt.format("%H:%M:%S").to_string())
                     .unwrap_or_default();
 
-                // Stable connection ID for widget IDs
-                let conn_id = format!("{}:{}->{}:{}", conn.src_ip, conn.src_port, conn.dst_ip, conn.dst_port);
+                // Stable connection ID for widget IDs — group by process so selecting one
+// process selects all its connections
+                let conn_id = format!("{}", conn.process_name);
                 let is_selected = self.selected_connection_id.as_ref() == Some(&conn_id);
 
                 let display_name = if conn.process_name.is_empty() {
