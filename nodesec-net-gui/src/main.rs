@@ -482,7 +482,7 @@ impl App {
                 let dst = format!("{}:{}", conn.dst_ip, conn.dst_port);
                 let proto = format!("{:?}", conn.protocol);
                 let time = chrono::DateTime::from_timestamp(conn.timestamp as i64, 0)
-                    .map(|dt| dt.format("%H:%M:%S").to_string())
+                    .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
                     .unwrap_or_default();
 
                 // Stable connection ID using loop index — guaranteed unique even for

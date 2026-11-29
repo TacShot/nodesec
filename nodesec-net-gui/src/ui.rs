@@ -183,7 +183,7 @@ pub fn render_connections_table(
                     let dst = format!("{}:{}", conn.dst_ip, conn.dst_port);
                     let proto = format!("{:?}", conn.protocol);
                     let time = chrono::DateTime::from_timestamp(conn.timestamp as i64, 0)
-                        .map(|dt| dt.format("%H:%M:%S").to_string())
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
                         .unwrap_or_default();
 
                     let is_selected = *selected_connection == Some(i);
@@ -286,7 +286,7 @@ pub fn render_connection_detail_topdown(
     detail_row(ui, "Threat Score", &conn.threat_score.to_string());
     detail_row(ui, "Threat Level", item.threat_level.label());
     detail_row(ui, "Timestamp", &chrono::DateTime::from_timestamp(conn.timestamp as i64, 0)
-        .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|dt| dt.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
         .unwrap_or_default());
 
     ui.separator();
@@ -1016,7 +1016,7 @@ pub fn render_dashboard(
                 let threat_color = item.threat_level.color();
                 ui.horizontal(|ui| {
                     let time = chrono::DateTime::from_timestamp(conn.timestamp as i64, 0)
-                        .map(|dt| dt.format("%H:%M:%S").to_string())
+                        .map(|dt| dt.with_timezone(&chrono::Local).format("%H:%M:%S").to_string())
                         .unwrap_or_default();
                     ui.label(egui::RichText::new(time).color(GRAY).size(10.0));
                     ui.add_space(8.0);
