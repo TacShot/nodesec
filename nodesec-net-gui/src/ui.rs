@@ -292,6 +292,85 @@ pub fn render_connection_detail_topdown(
     ui.separator();
     ui.add_space(4.0);
 
+    // Connection Intelligence Section
+    ui.label(egui::RichText::new("Connection Intelligence").color(PRIMARY).strong());
+    ui.add_space(4.0);
+
+    // IP classification
+    let src_ip = conn.src_ip;
+    let dst_ip = conn.dst_ip;
+
+    let src_class = if src_ip.is_loopback() { "Loopback" }
+        else if src_ip.is_multicast() { "Multicast" }
+        else { "Public/Private" };
+
+    let dst_class = if dst_ip.is_loopback() { "Loopback" }
+        else if dst_ip.is_multicast() { "Multicast" }
+        else { "Public/Private" };
+
+    // Port classification
+    let port_class = if conn.dst_port < 1024 { "Well-Known" }
+        else if conn.dst_port < 49152 { "Registered" }
+        else { "Ephemeral/Dynamic" };
+
+    // Reputation heuristic
+    let dst_is_loopback = dst_ip.is_loopback();
+    let dst_is_multicast = dst_ip.is_multicast();
+    let reputation = if dst_is_loopback || dst_is_multicast {
+        "Internal - Low Risk"
+    } else if conn.dst_port == 443 || conn.dst_port == 80 {
+        "Web Traffic - Standard"
+    } else if conn.dst_port == 22 || conn.dst_port == 23 {
+        "Remote Access - Monitor"
+    } else if conn.dst_port == 3389 || conn.dst_port == 5900 {
+        "Desktop Remote - High Risk"
+    } else if conn.dst_port == 445 || conn.dst_port == 135 || conn.dst_port == 139 {
+        "SMB/RPC - High Risk"
+    } else if conn.dst_port > 49152 {
+        "Ephemeral Port - Review"
+    } else {
+        "Standard"
+    };
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Source IP Type:").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(src_class).color(theme_text_color(ui)).size(10.0));
+        ui.add_space(16.0);
+        ui.label(egui::RichText::new("Dest IP Type:").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(dst_class).color(theme_text_color(ui)).size(10.0));
+    });
+    ui.add_space(4.0);
+
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Port Class:").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new(port_class).color(theme_text_color(ui)).size(10.0));
+        ui.add_space(16.0);
+        ui.label(egui::RichText::new("Reputation:").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(8.0);
+        let rep_color = if reputation.contains("High Risk") { RED }
+            else if reputation.contains("Monitor") || reputation.contains("Review") { ORANGE }
+            else { GREEN };
+        ui.colored_label(rep_color, egui::RichText::new(reputation).size(10.0));
+    });
+    ui.add_space(4.0);
+
+    // Connection metadata
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Direction:").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Outbound").color(theme_text_color(ui)).size(10.0));
+        ui.add_space(16.0);
+        ui.label(egui::RichText::new("State:").color(theme_muted_color(ui)).size(10.0));
+        ui.add_space(8.0);
+        ui.label(egui::RichText::new("Established").color(theme_text_color(ui)).size(10.0));
+    });
+
+    ui.separator();
+    ui.add_space(4.0);
+
     ui.label(egui::RichText::new("Firewall Actions").color(PRIMARY).strong());
     ui.horizontal(|ui| {
         if ui.button("[Terminate]").clicked() {
@@ -514,31 +593,31 @@ pub fn render_settings(
         let mut settings = monitor_state.scan_settings.lock().unwrap();
 
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Scan Interval (seconds):").color(WHITE));
+            ui.label(egui::RichText::new("Scan Interval (seconds):").color(theme_text_color(ui)));
             ui.add_space(8.0);
             ui.add(egui::DragValue::new(&mut settings.scan_interval_seconds).range(1..=60).speed(0.5));
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Max Connections:").color(WHITE));
+            ui.label(egui::RichText::new("Max Connections:").color(theme_text_color(ui)));
             ui.add_space(8.0);
             ui.add(egui::DragValue::new(&mut settings.max_connections).range(100..=10000).speed(10.0));
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Retention (seconds):").color(WHITE));
+            ui.label(egui::RichText::new("Retention (seconds):").color(theme_text_color(ui)));
             ui.add_space(8.0);
             ui.add(egui::DragValue::new(&mut settings.retention_seconds).range(60..=3600).speed(10.0));
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Threat Threshold:").color(WHITE));
+            ui.label(egui::RichText::new("Threat Threshold:").color(theme_text_color(ui)));
             ui.add_space(8.0);
             ui.add(egui::DragValue::new(&mut settings.threat_threshold).range(0..=100).speed(1.0));
         });
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Auto Refresh:").color(WHITE));
+            ui.label(egui::RichText::new("Auto Refresh:").color(theme_text_color(ui)));
             ui.add_space(8.0);
             ui.checkbox(&mut settings.auto_refresh, "");
         });
@@ -551,79 +630,74 @@ pub fn render_settings(
     card_panel(ui, "Ignore Rules", |ui| {
         let mut settings = monitor_state.scan_settings.lock().unwrap();
 
+        // Filter box for processes
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Add Ignore Rule:").color(TEXT_MUTED).size(10.0));
+            ui.label(egui::RichText::new("Filter Processes:").color(theme_text_color(ui)));
             ui.add_space(8.0);
-            if ui.button("Process Name").clicked() {
-                settings.ignore_rules.push(crate::state::IgnoreRule {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    process_name: Some("".to_string()),
-                    process_path: None,
-                    pid: None,
-                    port: None,
-                    ip: None,
-                    protocol: None,
-                    created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                    description: "Ignore by process name".to_string(),
-                });
-            }
-            ui.add_space(6.0);
-            if ui.button("Application").clicked() {
-                settings.ignore_rules.push(crate::state::IgnoreRule {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    process_name: Some("".to_string()),
-                    process_path: Some("".to_string()),
-                    pid: None,
-                    port: None,
-                    ip: None,
-                    protocol: None,
-                    created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                    description: "Ignore by application path".to_string(),
-                });
-            }
-            ui.add_space(6.0);
-            if ui.button("PID").clicked() {
-                settings.ignore_rules.push(crate::state::IgnoreRule {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    process_name: None,
-                    process_path: None,
-                    pid: Some(0),
-                    port: None,
-                    ip: None,
-                    protocol: None,
-                    created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                    description: "Ignore by PID".to_string(),
-                });
-            }
-            ui.add_space(6.0);
-            if ui.button("Port").clicked() {
-                settings.ignore_rules.push(crate::state::IgnoreRule {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    process_name: None,
-                    process_path: None,
-                    pid: None,
-                    port: Some(0),
-                    ip: None,
-                    protocol: None,
-                    created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                    description: "Ignore by port".to_string(),
-                });
-            }
-            ui.add_space(6.0);
-            if ui.button("IP Address").clicked() {
-                settings.ignore_rules.push(crate::state::IgnoreRule {
-                    id: uuid::Uuid::new_v4().to_string(),
-                    process_name: None,
-                    process_path: None,
-                    pid: None,
-                    port: None,
-                    ip: Some("".to_string()),
-                    protocol: None,
-                    created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                    description: "Ignore by IP".to_string(),
-                });
-            }
+            ui.text_edit_singleline(&mut settings.process_filter);
         });
+        ui.add_space(8.0);
+
+        // Get running connections to build process list
+        let connections = monitor_state.connections.lock().unwrap();
+        let mut processes: Vec<crate::state::ConnectionItem> = connections
+            .iter()
+            .filter(|item| {
+                if settings.process_filter.is_empty() {
+                    true
+                } else {
+                    let filter = settings.process_filter.to_lowercase();
+                    item.connection.process_name.to_lowercase().contains(&filter)
+                        || item.connection.pid.to_string().contains(&filter)
+                        || item.connection.dst_ip.to_string().contains(&filter)
+                        || item.connection.src_ip.to_string().contains(&filter)
+                        || item.connection.dst_port.to_string().contains(&filter)
+                        || item.connection.src_port.to_string().contains(&filter)
+                }
+            })
+            .cloned()
+            .collect();
+        drop(connections);
+
+        // Sort by PID ascending
+        processes.sort_by(|a, b| a.connection.pid.cmp(&b.connection.pid));
+
+        if processes.is_empty() {
+            ui.label(egui::RichText::new("No matching processes found").color(theme_muted_color(ui)));
+        } else {
+            ui.label(
+                egui::RichText::new(format!("Running Processes ({})", processes.len()))
+                    .color(PRIMARY)
+                    .strong()
+                    .size(11.0),
+            );
+            ui.add_space(4.0);
+
+            egui::Grid::new("ignore_processes_grid").num_columns(7).striped(true).show(ui, |ui| {
+                ui.label(egui::RichText::new("Sel").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("Process").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("PID").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("Source").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("Destination").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("Port").color(PRIMARY).strong().size(10.0));
+                ui.label(egui::RichText::new("Threat").color(PRIMARY).strong().size(10.0));
+                ui.end_row();
+
+                for item in processes.iter().take(50) {
+                    let conn = &item.connection;
+                    let threat_color = item.threat_level.color();
+
+                    ui.label(""); // selection column
+                    ui.label(egui::RichText::new(&conn.process_name).color(theme_text_color(ui)).size(10.0));
+                    ui.label(egui::RichText::new(conn.pid.to_string()).color(theme_text_color(ui)).size(10.0));
+                    ui.label(egui::RichText::new(conn.src_ip.to_string()).color(theme_text_color(ui)).size(10.0));
+                    ui.label(egui::RichText::new(conn.dst_ip.to_string()).color(theme_text_color(ui)).size(10.0));
+                    ui.label(egui::RichText::new(conn.dst_port.to_string()).color(theme_text_color(ui)).size(10.0));
+                    ui.colored_label(threat_color, item.threat_level.label());
+                    ui.end_row();
+                }
+            });
+        }
 
         ui.add_space(8.0);
         ui.separator();

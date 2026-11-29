@@ -2022,8 +2022,13 @@ impl eframe::App for App {
                 ui.set_min_height(56.0);
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
-                    ui.label(egui::RichText::new("NODESEC").color(PRIMARY).size(18.0).strong());
-                    ui.label(egui::RichText::new("NETWORK MONITOR").color(TEXT_MUTED).size(11.0).strong());
+                    ui.label(egui::RichText::new("NODESEC").color(accent_color).size(18.0).strong());
+                    ui.label(
+                        egui::RichText::new("NETWORK MONITOR")
+                            .color(muted_color)
+                            .size(11.0)
+                            .strong(),
+                    );
                     ui.add_space(20.0);
                     ui.separator();
                     ui.add_space(8.0);
@@ -2041,7 +2046,12 @@ impl eframe::App for App {
                         } else {
                             "Show Details"
                         };
-                        if ui.button(details_text).clicked() {
+                        let btn = egui::Button::new(
+                            egui::RichText::new(details_text).color(text_color).strong(),
+                        )
+                        .fill(bg_color.linear_multiply(0.85))
+                        .rounding(egui::Rounding::same(4.0));
+                        if ui.add(btn).clicked() {
                             self.show_details_pane = !self.show_details_pane;
                         }
                         ui.add_space(16.0);
@@ -2058,12 +2068,14 @@ impl eframe::App for App {
                                 RootStatus::On => ("[Root: ON]".to_string(), GREEN),
                                 RootStatus::Off => ("[Root: OFF]".to_string(), RED),
                                 RootStatus::Requesting => ("[Requesting...]".to_string(), YELLOW),
-                                RootStatus::Unknown => ("[Root: ?]".to_string(), GRAY),
+                                RootStatus::Unknown => ("[Root: ?]".to_string(), text_color),
                             };
                             drop(root_status);
                             let btn = egui::Button::new(
-                                egui::RichText::new(&root_text).color(root_color).size(11.0).strong()
-                            );
+                                egui::RichText::new(&root_text).color(root_color).size(11.0).strong(),
+                            )
+                            .fill(bg_color.linear_multiply(0.85))
+                            .rounding(egui::Rounding::same(4.0));
                             if ui.add(btn).clicked() {
                                 if is_root {
                                     let mut rs = self.monitor_state.root_status.lock().unwrap();

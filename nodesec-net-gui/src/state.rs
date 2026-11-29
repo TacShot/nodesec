@@ -279,6 +279,7 @@ pub struct ScanSettings {
     pub threat_threshold: u8,
     pub ignore_rules: Vec<IgnoreRule>,
     pub auto_refresh: bool,
+    pub process_filter: String,
 }
 
 impl Default for ScanSettings {
@@ -290,6 +291,7 @@ impl Default for ScanSettings {
             threat_threshold: 50,
             ignore_rules: Vec::new(),
             auto_refresh: true,
+            process_filter: String::new(),
         }
     }
 }
