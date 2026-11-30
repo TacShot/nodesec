@@ -141,7 +141,7 @@ impl ProcessTreeItem {
 pub const MAX_CONNECTIONS: usize = 10000;
 
 /// Filter settings for connections
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct FilterSettings {
     pub process_name: String,
     pub pid: Option<u32>,
@@ -152,6 +152,20 @@ pub struct FilterSettings {
     pub only_suspicious: bool,
     pub protocol: Option<nodesec_core::models::NetworkProtocol>,
 }
+
+impl Default for FilterSettings {
+    fn default() -> Self {
+        Self {
+            process_name: String::new(),
+            pid: None,
+            connection_type: None,
+            interface: String::new(),
+            min_threat_score: 0,
+            max_threat_score: u8::MAX,
+            only_suspicious: false,
+            protocol: None,
+        }
+    }
 
 impl FilterSettings {
     pub fn matches(&self, item: &ConnectionItem) -> bool {
