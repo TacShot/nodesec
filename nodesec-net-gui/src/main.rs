@@ -2414,7 +2414,7 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             *devices_lock = devices;
         }
 
-        let app = App {
+        let mut app = App {
             selected_tab: Tab::Dashboard,
             monitor_state,
             last_update: Instant::now(),
@@ -2442,6 +2442,8 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             graph_offset: egui::Vec2::ZERO,
             graph_zoom: 1.0,
         };
+
+        app.start_monitoring();
 
         eframe::run_native(
             "Nodesec Network Monitor",
