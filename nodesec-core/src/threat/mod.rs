@@ -259,7 +259,7 @@ impl ThreatDetector {
     }
 
     fn check_unusual_timing(&self, conn: &NetworkConnection) -> u16 {
-            let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+            let now = conn.timestamp;
             // Calculate hour (0-23) from seconds since epoch
             let hour = ((now % 86400) / 3600) as u32;
             // Calculate weekday (0=Sunday, 6=Saturday) - 1970-01-01 was Thursday (4)

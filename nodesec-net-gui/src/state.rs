@@ -166,6 +166,7 @@ impl Default for FilterSettings {
             protocol: None,
         }
     }
+}
 
 impl FilterSettings {
     pub fn matches(&self, item: &ConnectionItem) -> bool {

@@ -557,6 +557,7 @@ impl App {
             self.config.collect_logs,
             hours,
             self.config.scan_ad,
+            false, // scan_devices
         )?;
 
         // Save report with new naming convention

@@ -96,6 +96,7 @@ fn run_interactive() -> anyhow::Result<()> {
         scan_logs,
         log_hours,
         scan_ad,
+        false, // scan_devices
     )?;
 
     match format {
@@ -236,6 +237,7 @@ pub fn run_non_interactive(args: Args) -> anyhow::Result<()> {
         args.collect_logs,
         args.log_hours,
         args.scan_ad,
+        false, // scan_devices
     )?;
 
     match args.format {

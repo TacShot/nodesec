@@ -141,6 +141,7 @@ impl HyntelApp {
                 config.collect_logs,
                 hours,
                 config.scan_ad,
+                false, // scan_devices
             );
 
             if let Ok(report) = result {

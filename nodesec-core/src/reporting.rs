@@ -398,6 +398,7 @@ mod tests {
             system_logs: vec![],
             ad_findings: vec![],
             network_connections: vec![],
+            device_findings: vec![],
             remediation_path: None,
         }
     }
