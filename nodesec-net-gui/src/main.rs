@@ -295,6 +295,16 @@ impl App {
                 self.details_selected_conn = None;
             }
 
+            ui.add_space(8.0);
+            if ui.button("Refresh Now").clicked() {
+                eprintln!("nodesec-gui: refresh requested - monitoring is {}", self.monitoring);
+                // Restart monitoring to force a fresh scan
+                if self.monitoring {
+                    self.stop_monitoring();
+                }
+                self.start_monitoring();
+            }
+
             ui.separator();
 
             // Filter box for connections
@@ -643,7 +653,7 @@ impl App {
 
         if connections.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No connections captured yet.").color(GRAY));
+                ui.label(egui::RichText::new("No connections captured yet. Click \"Start Monitoring\" or \"Refresh Now\" to begin capturing connections.").color(GRAY));
             });
             return;
         }
@@ -831,7 +841,7 @@ impl App {
 
         if connections.is_empty() {
             ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No connections captured yet. Start monitoring to see connections.").color(GRAY));
+                ui.label(egui::RichText::new("No connections captured yet. Click \"Start Monitoring\" or \"Refresh Now\" to begin capturing connections.").color(GRAY));
             });
             return;
         }
@@ -2064,7 +2074,7 @@ impl App {
             }
         };
         if recent_conns.is_empty() {
-            ui.label(egui::RichText::new("No connections captured yet.").color(GRAY));
+                ui.label(egui::RichText::new("No connections captured yet. Click \"Start Monitoring\" or \"Refresh Now\" to begin capturing connections.").color(GRAY));
         } else {
             for item in recent_conns {
                 let conn = &item.connection;

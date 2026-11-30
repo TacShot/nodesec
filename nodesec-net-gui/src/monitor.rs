@@ -56,14 +56,8 @@ pub fn start_monitoring(
 
         let scan_interval = monitor_state.scan_settings.lock().unwrap().scan_interval_seconds;
 
+        // Scan immediately on startup, then loop with interval
         loop {
-            // Check if still monitoring
-            if !*monitoring_flag.lock().unwrap() {
-                break;
-            }
-
-            tokio::time::sleep(std::time::Duration::from_secs(scan_interval)).await;
-
             // Check if still monitoring
             if !*monitoring_flag.lock().unwrap() {
                 break;
@@ -80,10 +74,16 @@ pub fn start_monitoring(
                 }
             }).await;
 
-            if let Err(e) = scan_result {
-                eprintln!("Scan task error: {}", e);
-            } else if let Err(e) = scan_result.unwrap() {
-                eprintln!("Scan error: {}", e);
+            match scan_result {
+                Err(e) => {
+                    eprintln!("nodesec-gui: scan task error: {}", e);
+                }
+                Ok(Err(e)) => {
+                    eprintln!("nodesec-gui: scan error: {}", e);
+                }
+                Ok(Ok(())) => {
+                    // Scan succeeded
+                }
             }
 
             // Drain events from monitor and push to shared state
@@ -95,6 +95,10 @@ pub fn start_monitoring(
                     Vec::new()
                 }
             };
+
+            if !events.is_empty() {
+                eprintln!("nodesec-gui: drained {} events from monitor", events.len());
+            }
 
             for event in events {
             let mut event = event;
@@ -118,7 +122,7 @@ pub fn start_monitoring(
                 });
                 if conns.len() > crate::state::MAX_CONNECTIONS {
                 conns.truncate(crate::state::MAX_CONNECTIONS);
-            }
+                }
             }
 
             // Add alert if suspicious
@@ -148,6 +152,9 @@ pub fn start_monitoring(
                     }
                 }
             }
+
+            // Sleep until next scan
+            tokio::time::sleep(std::time::Duration::from_secs(scan_interval)).await;
         }
     });
 }
