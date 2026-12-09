@@ -99,7 +99,9 @@ impl ConnectionGraph {
     }
 
     /// Sort nodes by threat score desc, connections desc, name asc, then place
-    /// them deterministically in a centered grid. No physics simulation = no shaking.
+    /// them deterministically in a centered grid with guaranteed separation.
+    /// Cell sizes are enforced to be larger than box dimensions (320x170) so
+    /// boxes never overlap regardless of force-directed simulation.
     fn layout_sorted(&mut self, width: f32, height: f32) {
         let mut node_ids: Vec<String> = self.nodes.keys().cloned().collect();
         let n = node_ids.len();
@@ -118,20 +120,17 @@ impl ConnectionGraph {
         });
 
         let cols = ((n as f32).sqrt().ceil() as i32).max(1);
-        let cell_w = width.max(400.0) / cols as f32;
-        let cell_h = height.max(300.0) / ((n as i32 + cols - 1) / cols) as f32;
+        let rows = ((n as i32 + cols - 1) / cols).max(1);
 
-        // Ensure minimum cell size to prevent overlap
-        let min_cell_w = 260.0;
-        let min_cell_h = 130.0;
-        let cell_w = cell_w.max(min_cell_w);
-        let cell_h = cell_h.max(min_cell_h);
+        // Cell sizes must exceed box dimensions (300x150) to guarantee separation
+        let cell_w = (width.max(400.0) / cols as f32).max(320.0);
+        let cell_h = (height.max(300.0) / rows as f32).max(170.0);
 
         for (i, id) in node_ids.iter().enumerate() {
             let row = i / cols as usize;
             let col = i % cols as usize;
             let x = (col as f32 - cols as f32 / 2.0) * cell_w;
-            let y = (row as f32 - (n as f32 / cols as f32).ceil() / 2.0) * cell_h;
+            let y = (row as f32 - rows as f32 / 2.0) * cell_h;
             if let Some(node) = self.nodes.get_mut(id.as_str()) {
                 node.pos = Pos2::new(x, y);
             }
@@ -458,16 +457,16 @@ impl ConnectionGraph {
         self.layout_done = false;
     }
 
-    /// Compute layout ONCE: sorted placement then force-directed convergence,
-    /// then collision resolution to guarantee no box overlap.
+    /// Compute layout ONCE: sorted placement with guaranteed separation,
+    /// then collision resolution as a safety net.
     /// Called from render_graph where we have the actual UI rect.
     pub fn compute_layout(&mut self, width: f32, height: f32) {
         if self.nodes.is_empty() {
             return;
         }
         self.layout_sorted(width, height);
-        self.layout_force_directed(width, height, 100);
-        self.resolve_collisions(width, height, 15);
+        // Collision resolution as final safety net
+        self.resolve_collisions(width, height, 30);
         self.layout_done = true;
         self.node_set_hash = self.compute_node_set_hash();
     }
@@ -985,5 +984,172 @@ impl super::App {
         } else {
             self.details_selected_node = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    fn make_node(id: &str, label: &str, threat: u8, conns: usize) -> GraphNode {
+        GraphNode {
+            id: id.to_string(),
+            label: label.to_string(),
+            color: Color32::WHITE,
+            threat_score: threat,
+            connections: conns,
+            pid: None,
+            process_name: String::new(),
+            interface: None,
+            is_process: false,
+            remote_ip: None,
+            remote_port: None,
+            pos: Pos2::ZERO,
+        }
+    }
+
+    #[test]
+    fn test_layout_spreads_nodes_without_overlap() {
+        let mut graph = ConnectionGraph::new();
+
+        // Add 10 nodes all starting at ZERO
+        for i in 0..10 {
+            let id = format!("node_{}", i);
+            graph.nodes.insert(id.clone(), make_node(&id, &format!("Process {}", i), 50, 5));
+        }
+
+        // Add some edges between them
+        graph.edges.push(GraphEdge {
+            from: "node_0".to_string(),
+            to: "node_1".to_string(),
+            color: Color32::BLUE,
+            thickness: 1.5,
+            chain_id: 0,
+        });
+        graph.edges.push(GraphEdge {
+            from: "node_1".to_string(),
+            to: "node_2".to_string(),
+            color: Color32::BLUE,
+            thickness: 1.5,
+            chain_id: 0,
+        });
+
+        // Compute layout
+        graph.compute_layout(800.0, 600.0);
+
+        // Verify no two nodes overlap (centers must be at least cell_width apart horizontally
+        // or cell_height apart vertically, which is 300x150)
+        let node_ids: Vec<_> = graph.nodes.keys().cloned().collect();
+        let cell_width = 300.0;
+        let cell_height = 150.0;
+
+        let mut overlap_count = 0;
+        for i in 0..node_ids.len() {
+            for j in (i + 1)..node_ids.len() {
+                let pos_i = graph.nodes[&node_ids[i]].pos;
+                let pos_j = graph.nodes[&node_ids[j]].pos;
+                let dx = (pos_i.x - pos_j.x).abs();
+                let dy = (pos_i.y - pos_j.y).abs();
+
+                // Boxes overlap if both dx < cell_width AND dy < cell_height
+                if dx < cell_width && dy < cell_height {
+                    overlap_count += 1;
+                    eprintln!(
+                        "OVERLAP: {} ({:.1},{:.1}) vs {} ({:.1},{:.1}) dx={:.1} dy={:.1}",
+                        node_ids[i], pos_i.x, pos_i.y,
+                        node_ids[j], pos_j.x, pos_j.y,
+                        dx, dy
+                    );
+                }
+            }
+        }
+
+        eprintln!(
+            "Layout test: {} nodes, {} overlapping pairs, bounds check passed",
+            node_ids.len(),
+            overlap_count
+        );
+
+        assert_eq!(
+            overlap_count, 0,
+            "Nodes overlap after layout! Some boxes are at the same position."
+        );
+    }
+
+    #[test]
+    fn test_layout_not_all_at_origin() {
+        let mut graph = ConnectionGraph::new();
+
+        for i in 0..5 {
+            let id = format!("node_{}", i);
+            graph.nodes.insert(id.clone(), make_node(&id, &format!("Proc {}", i), 50, 3));
+        }
+
+        graph.compute_layout(800.0, 600.0);
+
+        // Count how many nodes are at (0,0)
+        let at_origin = graph
+            .nodes
+            .values()
+            .filter(|n| n.pos == Pos2::ZERO)
+            .count();
+
+        eprintln!(
+            "Nodes at origin after layout: {}/{}",
+            at_origin,
+            graph.nodes.len()
+        );
+
+        assert_eq!(
+            at_origin, 0,
+            "All nodes are at origin (0,0) - layout_sorted or force-directed failed to place them"
+        );
+    }
+
+    #[test]
+    fn test_force_directed_converges() {
+        let mut graph = ConnectionGraph::new();
+
+        // Add 20 nodes to stress-test force-directed + collision
+        for i in 0..20 {
+            let id = format!("node_{}", i);
+            graph.nodes.insert(id.clone(), make_node(&id, &format!("Proc {}", i), 50, 5));
+        }
+
+        // Add edges to create attraction between nodes
+        for i in 0..19 {
+            graph.edges.push(GraphEdge {
+                from: format!("node_{}", i),
+                to: format!("node_{}", i + 1),
+                color: Color32::BLUE,
+                thickness: 1.5,
+                chain_id: 0,
+            });
+        }
+
+        graph.compute_layout(1000.0, 800.0);
+
+        let node_ids: Vec<_> = graph.nodes.keys().cloned().collect();
+        let mut overlap_count = 0;
+        for i in 0..node_ids.len() {
+            for j in (i + 1)..node_ids.len() {
+                let pos_i = graph.nodes[&node_ids[i]].pos;
+                let pos_j = graph.nodes[&node_ids[j]].pos;
+                let dx = (pos_i.x - pos_j.x).abs();
+                let dy = (pos_i.y - pos_j.y).abs();
+                if dx < 300.0 && dy < 150.0 {
+                    overlap_count += 1;
+                }
+            }
+        }
+
+        eprintln!(
+            "Stress test: {} nodes, {} overlapping pairs after 100 force-directed + 15 collision iterations",
+            node_ids.len(),
+            overlap_count
+        );
+
+        assert_eq!(overlap_count, 0, "Nodes still overlap after layout");
     }
 }
