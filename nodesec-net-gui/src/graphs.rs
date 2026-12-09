@@ -123,8 +123,8 @@ impl ConnectionGraph {
         let rows = ((n as i32 + cols - 1) / cols).max(1);
 
         // Cell sizes must exceed box dimensions (300x150) to guarantee separation
-        let cell_w = (width.max(400.0) / cols as f32).max(320.0);
-        let cell_h = (height.max(300.0) / rows as f32).max(170.0);
+        let cell_w = (width.max(400.0) / cols as f32).max(400.0);
+        let cell_h = (height.max(300.0) / rows as f32).max(220.0);
 
         for (i, id) in node_ids.iter().enumerate() {
             let row = i / cols as usize;
@@ -523,17 +523,17 @@ impl ConnectionGraph {
                             // Push horizontally to full separation
                             let dir = if pos_i.x < pos_j.x { -1.0 } else { 1.0 };
                             let needed = cell_width - (pos_i.x - pos_j.x).abs();
-                            let push = needed / 2.0 + 5.0; // +5px gap
+                            let push = needed / 2.0 + 15.0; // +15px gap buffer
                             *adjustments.get_mut(id_i).unwrap() += Vec2::new(dir * -push, 0.0);
                             *adjustments.get_mut(id_j).unwrap() += Vec2::new(dir * push, 0.0);
-                        } else {
+                            } else {
                             // Push vertically to full separation
                             let dir = if pos_i.y < pos_j.y { -1.0 } else { 1.0 };
                             let needed = cell_height - (pos_i.y - pos_j.y).abs();
-                            let push = needed / 2.0 + 5.0; // +5px gap
+                            let push = needed / 2.0 + 15.0; // +15px gap buffer
                             *adjustments.get_mut(id_i).unwrap() += Vec2::new(0.0, dir * -push);
                             *adjustments.get_mut(id_j).unwrap() += Vec2::new(0.0, dir * push);
-                        }
+                            }
                         moved = true;
                     }
                 }
@@ -598,8 +598,8 @@ impl ConnectionGraph {
 
         // Control points for a natural rope-like curve
         let dist = p_start.distance(p_end);
-        let curve_factor = 0.25;
-        let curve_height = (dist * 0.15).clamp(20.0 * zoom, 80.0 * zoom);
+        let curve_factor = 0.35;
+        let curve_height = (dist * 0.35).clamp(40.0 * zoom, 150.0 * zoom);
 
         let ctrl1 = p_start + dir * dist * curve_factor + perp * curve_height;
         let ctrl2 = p_end - dir * dist * curve_factor + perp * curve_height;
