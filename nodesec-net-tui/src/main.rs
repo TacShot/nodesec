@@ -303,7 +303,7 @@ struct App {
     connections: Vec<ConnectionItem>,
     alerts: Vec<AlertEntry>,
     stats: ConnectionStats,
-    scroll_offset: usize,
+    scroll_offsets: [usize; 11], // Per-tab scroll offsets
     selected_connection: Option<usize>,
     selected_process: Option<u32>,
     running: bool,
@@ -348,7 +348,7 @@ impl App {
             connections: Vec::new(),
             alerts: Vec::new(),
             stats: ConnectionStats::default(),
-            scroll_offset: 0,
+            scroll_offsets: [0; 11],
             selected_connection: None,
             selected_process: None,
             running: true,
@@ -447,16 +447,20 @@ impl App {
                 self.selected_tab = tabs[(idx + tabs.len() - 1) % tabs.len()];
             }
             KeyCode::Up => {
-                if self.scroll_offset > 0 { self.scroll_offset -= 1; }
+                let idx = self.selected_tab as usize;
+                if self.scroll_offsets[idx] > 0 { self.scroll_offsets[idx] -= 1; }
             }
             KeyCode::Down => {
-                self.scroll_offset += 1;
+                let idx = self.selected_tab as usize;
+                self.scroll_offsets[idx] += 1;
             }
             KeyCode::PageUp => {
-                self.scroll_offset = self.scroll_offset.saturating_sub(10);
+                let idx = self.selected_tab as usize;
+                self.scroll_offsets[idx] = self.scroll_offsets[idx].saturating_sub(10);
             }
             KeyCode::PageDown => {
-                self.scroll_offset += 10;
+                let idx = self.selected_tab as usize;
+                self.scroll_offsets[idx] += 10;
             }
             KeyCode::Char('1') => { self.selected_tab = Tab::Dashboard; }
             KeyCode::Char('2') => { self.selected_tab = Tab::Connections; }
@@ -572,18 +576,70 @@ impl App {
                 } else if self.selected_tab == Tab::Connections && self.table_area.contains((mouse_col, mouse_row).into()) {
                     let relative_y = mouse_row.saturating_sub(self.table_area.y);
                     if relative_y >= 1 {
-                        let row_index = (relative_y - 1) as usize + self.scroll_offset;
+                        let row_index = (relative_y - 1) as usize + self.scroll_offsets[self.selected_tab as usize];
                         if row_index < self.connections.len() {
+                            self.selected_connection = Some(row_index);
+                        }
+                    }
+                } else if self.selected_tab == Tab::ProcessTree && self.table_area.contains((mouse_col, mouse_row).into()) {
+                    let relative_y = mouse_row.saturating_sub(self.table_area.y);
+                    if relative_y >= 1 {
+                        let row_index = (relative_y - 1) as usize + self.scroll_offsets[self.selected_tab as usize];
+                        // Get process list and select
+                        let terminated = &self.terminated_pids;
+                        let connections: Vec<ConnectionItem> = self.connections.iter()
+                            .filter(|i| !terminated.contains(&i.connection.pid))
+                            .cloned()
+                            .collect();
+                        let processes = ProcessTreeItem::from_connections(&connections);
+                        if row_index < processes.len() {
+                            self.selected_process = Some(processes[row_index].pid);
+                        }
+                    }
+                } else if self.selected_tab == Tab::ApplicationList && self.table_area.contains((mouse_col, mouse_row).into()) {
+                    let relative_y = mouse_row.saturating_sub(self.table_area.y);
+                    if relative_y >= 1 {
+                        let row_index = (relative_y - 1) as usize + self.scroll_offsets[self.selected_tab as usize];
+                        let terminated = &self.terminated_pids;
+                        let connections: Vec<&ConnectionItem> = self.connections.iter()
+                            .filter(|i| !terminated.contains(&i.connection.pid))
+                            .collect();
+                        use std::collections::HashMap;
+                        let mut proc_map: HashMap<u32, (String, Vec<&ConnectionItem>)> = HashMap::new();
+                        for item in &connections {
+                            let conn = &item.connection;
+                            if conn.pid == 0 { continue; }
+                            let entry = proc_map.entry(conn.pid).or_insert_with(|| (conn.process_name.clone(), Vec::new()));
+                            entry.1.push(item);
+                        }
+                        let mut apps: Vec<(u32, String, usize, u8)> = proc_map.into_iter()
+                            .map(|(pid, (name, conns))| {
+                                let max_threat = conns.iter().map(|c| c.connection.threat_score).max().unwrap_or(0);
+                                (pid, name, conns.len(), max_threat)
+                            })
+                            .collect();
+                        apps.sort_by(|a, b| {
+                            match self.sort_by {
+                                SortBy::Name => a.1.cmp(&b.1),
+                                SortBy::Threat => b.3.cmp(&a.3),
+                                SortBy::Connections => b.2.cmp(&a.2),
+                                SortBy::PID => a.0.cmp(&b.0),
+                            }
+                        });
+                        if !self.sort_ascending { apps.reverse(); }
+                        if row_index < apps.len() {
                             self.selected_connection = Some(row_index);
                         }
                     }
                 }
             }
             MouseEventKind::ScrollUp => {
-                if self.scroll_offset > 0 { self.scroll_offset -= 3; }
+                let idx = self.selected_tab as usize;
+                if self.scroll_offsets[idx] > 0 { self.scroll_offsets[idx] -= 3; }
             }
             MouseEventKind::ScrollDown => {
-                self.scroll_offset += 3;
+                let idx = self.selected_tab as usize;
+                self.scroll_offsets[idx] += 3;
             }
             _ => {}
         }
@@ -979,13 +1035,13 @@ impl App {
             sorted.reverse();
         }
         let rows: Vec<Row> = sorted.iter()
-            .skip(self.scroll_offset)
+            .skip(self.scroll_offsets[self.selected_tab as usize])
             .take(area.height as usize - 2)
             .enumerate()
             .map(|(i, item)| {
                 let conn = &item.connection;
                 let threat_color = item.threat_level.color();
-                let selected = self.selected_connection == Some(self.scroll_offset + i);
+                let selected = self.selected_connection == Some(self.scroll_offsets[self.selected_tab as usize] + i);
                 let style = if selected {
                     Style::default().fg(Color::White).bg(Color::Black).add_modifier(Modifier::BOLD)
                 } else {
@@ -1049,6 +1105,8 @@ impl App {
             .collect();
         let processes = ProcessTreeItem::from_connections(&connections);
         let items: Vec<ListItem> = processes.iter()
+            .skip(self.scroll_offsets[self.selected_tab as usize])
+            .take(area.height as usize - 2)
             .map(|proc| {
                 let threat_color = match proc.total_threat_score {
                     0..=25 => GREEN,
@@ -1110,7 +1168,7 @@ impl App {
             apps.reverse();
         }
         let rows: Vec<Row> = apps.iter()
-            .skip(self.scroll_offset)
+            .skip(self.scroll_offsets[self.selected_tab as usize])
             .take(area.height as usize - 2)
             .enumerate()
             .map(|(i, (pid, name, conns, threat))| {
@@ -1121,7 +1179,7 @@ impl App {
                     75..=89 => Color::Rgb(255, 100, 100),
                     _ => RED,
                 };
-                let selected = self.selected_connection == Some(self.scroll_offset + i);
+                let selected = self.selected_connection == Some(self.scroll_offsets[self.selected_tab as usize] + i);
                 let style = if selected {
                     Style::default().fg(Color::White).bg(Color::Black).add_modifier(Modifier::BOLD)
                 } else {
@@ -1220,28 +1278,75 @@ impl App {
             node.6 = (col as i32 - cols as i32 / 2) * cell_w;
             node.7 = (row as i32 - rows as i32 / 2) * cell_h;
         }
-        // Render text-based graph
+        // Render ASCII-based graph with box drawing characters
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled("Connection Graph - Process → Connected Process", Style::default().fg(ORANGE).add_modifier(Modifier::BOLD))));
-        lines.push(Line::from(Span::styled("Press 'r' to recenter • ↑/↓ to scroll • Click node for details", Style::default().fg(GRAY))));
+        lines.push(Line::from(Span::styled("Press 'r' to recenter • 'n/t/c/p' sort • 's' toggle sort • Click/↑↓ to select", Style::default().fg(GRAY))));
         lines.push(Line::from(""));
-        // Draw edges as text (using box drawing characters)
-        let mut edge_lines: Vec<String> = Vec::new();
-        for (from_id, to_id) in &edges {
-            let from_node = nodes.iter().find(|n| n.0 == *from_id);
-            let to_node = nodes.iter().find(|n| n.0 == *to_id);
-            if let (Some(f), Some(t)) = (from_node, to_node) {
-                let from_label = if f.1.len() > 20 { format!("{}...", &f.1[..17]) } else { f.1.clone() };
-                let to_label = if t.1.len() > 20 { format!("{}...", &t.1[..17]) } else { t.1.clone() };
-                edge_lines.push(format!("{} → {}", from_label, to_label));
+
+        // Create a grid-based ASCII visualization
+        // Map node positions to grid cells for visual rendering
+        let grid_cols = cols as usize;
+        let grid_rows = rows as usize;
+        
+        // Build a map from node position to node index for rendering
+        let mut pos_map: std::collections::HashMap<(usize, usize), &Vec<(String, String, u8, usize, Option<u32>, bool, i32, i32)>> = std::collections::HashMap::new();
+        for (i, node) in nodes.iter().enumerate() {
+            let row = i / grid_cols;
+            let col = i % grid_cols;
+            pos_map.insert((row, col), &nodes);
+        }
+
+        // Draw the grid with connections
+        for row in 0..grid_rows {
+            let mut line_parts: Vec<Span> = Vec::new();
+            for col in 0..grid_cols {
+                if let Some(nodes_at_pos) = pos_map.get(&(row, col)) {
+                    for node in *nodes_at_pos {
+                        let label = if node.1.len() > 18 { format!("{}...", &node.1[..15]) } else { node.1.clone() };
+                        let threat_color = match node.2 {
+                            0..=25 => GREEN,
+                            26..=49 => YELLOW,
+                            50..=74 => Color::Rgb(255, 165, 0),
+                            75..=89 => Color::Rgb(255, 100, 100),
+                            _ => RED,
+                        };
+                        let box_chars = if col == 0 { "╭── " } else if col == grid_cols - 1 { " ╮" } else { " │ " };
+                        line_parts.push(Span::styled(format!("{}", box_chars), Style::default().fg(GRAY)));
+                        line_parts.push(Span::styled(format!("{:^18}", label), Style::default().fg(WHITE).add_modifier(Modifier::BOLD)));
+                        if col == grid_cols - 1 {
+                            line_parts.push(Span::styled(" ╮", Style::default().fg(GRAY)));
+                        }
+                    }
+                } else {
+                    let empty_width = if col == 0 { 4 } else if col == grid_cols - 1 { 4 } else { 3 };
+                    line_parts.push(Span::styled(" ".repeat(empty_width), Style::default().fg(GRAY)));
+                }
+            }
+            if !line_parts.is_empty() {
+                lines.push(Line::from(line_parts));
+            }
+
+            // Draw vertical connections between rows
+            if row < grid_rows - 1 {
+                let mut conn_line: Vec<Span> = Vec::new();
+                for col in 0..grid_cols {
+                    let has_node_here = pos_map.get(&(row, col)).is_some();
+                    let has_node_below = pos_map.get(&(row + 1, col)).is_some();
+                    if has_node_here && has_node_below {
+                        conn_line.push(Span::styled(" │ ", Style::default().fg(Color::Rgb(100, 200, 255))));
+                        conn_line.push(Span::styled("                  ", Style::default().fg(GRAY)));
+                    } else if has_node_here {
+                        conn_line.push(Span::styled(" │ ", Style::default().fg(Color::Rgb(100, 200, 255))));
+                        conn_line.push(Span::styled("                  ", Style::default().fg(GRAY)));
+                    } else {
+                        conn_line.push(Span::styled("                    ", Style::default().fg(GRAY)));
+                    }
+                }
+                lines.push(Line::from(conn_line));
             }
         }
-        for line in edge_lines.iter().take(30) {
-            lines.push(Line::from(Span::styled(line, Style::default().fg(Color::Rgb(100, 200, 255)))));
-        }
-        if edge_lines.len() > 30 {
-            lines.push(Line::from(Span::styled(format!("... and {} more edges", edge_lines.len() - 30), Style::default().fg(GRAY))));
-        }
+
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled("Nodes:", Style::default().fg(ORANGE).add_modifier(Modifier::BOLD))));
         for node in &nodes {
@@ -1273,12 +1378,12 @@ impl App {
         });
         let rows: Vec<Row> = sorted_alerts.iter()
             .filter(|a| !a.dismissed)
-            .skip(self.scroll_offset)
+            .skip(self.scroll_offsets[self.selected_tab as usize])
             .take(area.height as usize - 2)
             .enumerate()
             .map(|(i, alert)| {
                 let threat_color = if alert.threat_score >= 75 { RED } else { YELLOW };
-                let selected = self.selected_alert == Some(self.scroll_offset + i);
+                let selected = self.selected_alert == Some(self.scroll_offsets[self.selected_tab as usize] + i);
                 let style = if selected {
                     Style::default().fg(Color::White).bg(Color::Black).add_modifier(Modifier::BOLD)
                 } else {

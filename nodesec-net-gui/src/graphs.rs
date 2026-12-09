@@ -122,9 +122,10 @@ impl ConnectionGraph {
         let cols = ((n as f32).sqrt().ceil() as i32).max(1);
         let rows = ((n as i32 + cols - 1) / cols).max(1);
 
-        // Cell sizes must exceed box dimensions (300x150) to guarantee separation
-        let cell_w = (width.max(400.0) / cols as f32).max(400.0);
-        let cell_h = (height.max(300.0) / rows as f32).max(220.0);
+        // Cell sizes must be at least the box dimensions (300x150) to prevent overlaps.
+        // If available space is too small, nodes will be pushed off-screen but user can pan/zoom.
+        let cell_w = (width / cols as f32).max(300.0);
+        let cell_h = (height / rows as f32).max(150.0);
 
         for (i, id) in node_ids.iter().enumerate() {
             let row = i / cols as usize;
@@ -466,27 +467,30 @@ impl ConnectionGraph {
         }
         self.layout_sorted(width, height);
         // Collision resolution as final safety net
-        self.resolve_collisions(width, height, 30);
+        self.resolve_collisions(width, height, 300.0, 150.0, 30);
         self.layout_done = true;
         self.node_set_hash = self.compute_node_set_hash();
     }
 
     /// Collision detection: ensure no two node boxes overlap.
-    /// Node boxes are 300x150 (cell_width x cell_height). If rects overlap,
-    /// push them apart so centers are at least cell_width apart horizontally
-    /// or cell_height apart vertically. Runs iteratively until no overlaps
-    /// remain or max iterations reached.
-    fn resolve_collisions(&mut self, width: f32, height: f32, max_iterations: usize) {
-        let cell_width = 300.0;
-        let cell_height = 150.0;
+    /// Node boxes are box_w x box_h logical units. If rects overlap,
+    /// push them apart so centers are at least box_w apart horizontally
+    /// or box_h apart vertically. Runs iteratively until no overlaps
+    /// remain or max_iterations reached. Does NOT clamp positions — nodes
+    /// may go off-screen; user can pan/zoom to see all.
+    fn resolve_collisions(
+        &mut self,
+        _width: f32,
+        _height: f32,
+        box_w: f32,
+        box_h: f32,
+        max_iterations: usize,
+    ) {
         let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
         let n = node_ids.len();
         if n < 2 {
             return;
         }
-
-        let half_w = width / 2.0;
-        let half_h = height / 2.0;
 
         for _ in 0..max_iterations {
             let mut moved = false;
@@ -503,43 +507,36 @@ impl ConnectionGraph {
                     let pos_i = self.nodes.get(id_i).unwrap().pos;
                     let pos_j = self.nodes.get(id_j).unwrap().pos;
 
-                    let rect_i = Rect::from_center_size(
-                        pos_i,
-                        Vec2::new(cell_width, cell_height),
-                    );
-                    let rect_j = Rect::from_center_size(
-                        pos_j,
-                        Vec2::new(cell_width, cell_height),
-                    );
+                    let rect_i = Rect::from_center_size(pos_i, Vec2::new(box_w, box_h));
+                    let rect_j = Rect::from_center_size(pos_j, Vec2::new(box_w, box_h));
 
                     let intersection = rect_i.intersect(rect_j);
                     if intersection.is_positive() {
-                        // Rects overlap - push apart so centers are at least
-                        // cell_width apart (horizontally) or cell_height apart (vertically)
+                        // Rects overlap - push apart to full separation
                         let overlap_w = intersection.width();
                         let overlap_h = intersection.height();
 
                         if overlap_w < overlap_h {
                             // Push horizontally to full separation
                             let dir = if pos_i.x < pos_j.x { -1.0 } else { 1.0 };
-                            let needed = cell_width - (pos_i.x - pos_j.x).abs();
+                            let needed = box_w - (pos_i.x - pos_j.x).abs();
                             let push = needed / 2.0 + 15.0; // +15px gap buffer
                             *adjustments.get_mut(id_i).unwrap() += Vec2::new(dir * -push, 0.0);
                             *adjustments.get_mut(id_j).unwrap() += Vec2::new(dir * push, 0.0);
-                            } else {
+                        } else {
                             // Push vertically to full separation
                             let dir = if pos_i.y < pos_j.y { -1.0 } else { 1.0 };
-                            let needed = cell_height - (pos_i.y - pos_j.y).abs();
+                            let needed = box_h - (pos_i.y - pos_j.y).abs();
                             let push = needed / 2.0 + 15.0; // +15px gap buffer
                             *adjustments.get_mut(id_i).unwrap() += Vec2::new(0.0, dir * -push);
                             *adjustments.get_mut(id_j).unwrap() += Vec2::new(0.0, dir * push);
-                            }
+                        }
                         moved = true;
                     }
                 }
             }
 
-            // Apply adjustments with bounds
+            // Apply adjustments (no clamping — nodes may go off-screen)
             if !moved {
                 break;
             }
@@ -548,8 +545,6 @@ impl ConnectionGraph {
                 if let Some(node) = self.nodes.get_mut(id) {
                     let adj = adjustments[id];
                     node.pos += adj;
-                    node.pos.x = node.pos.x.clamp(-half_w + 100.0, half_w - 100.0);
-                    node.pos.y = node.pos.y.clamp(-half_h + 100.0, half_h - 100.0);
                 }
             }
         }
@@ -666,13 +661,14 @@ impl ConnectionGraph {
 
         // Draw nodes with manual hit testing
         for (_id, node) in &self.nodes {
+            // Scale cell size by zoom
+            let cell_width = 300.0 * self.zoom;
+            let cell_height = 150.0 * self.zoom;
             // Use from_center_size so the rect is centered exactly at the node position
-            // at any zoom level. Using from_min_size with unscaled half-dimensions
-            // causes an offset that grows as zoom deviates from 1.0, making boxes
-            // appear shifted relative to where lines clip to their borders.
+            // at any zoom level
             let cell_rect = egui::Rect::from_center_size(
                 center + node.pos.to_vec2() * self.zoom,
-                Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
+                Vec2::new(cell_width, cell_height),
             );
 
             // Manual click test: check if mouse is within this cell rect
@@ -695,22 +691,29 @@ impl ConnectionGraph {
                 (255.0 * self.opacity) as u8,
             );
 
-            ui.painter().rect_filled(cell_rect, 8.0, fill_color);
-            ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(stroke_width, stroke_color_with_opacity));
+            ui.painter().rect_filled(cell_rect, 8.0 * self.zoom, fill_color);
+            ui.painter().rect_stroke(cell_rect, 8.0 * self.zoom, Stroke::new(stroke_width * self.zoom, stroke_color_with_opacity));
 
             let cx = cell_rect.center().x;
             let cy = cell_rect.center().y;
 
-            let label = if node.label.len() > 26 {
-                format!("{}...", &node.label[..23])
+            // Scale text with zoom so it stays readable and proportional at any zoom level.
+            // Clamp font sizes to reasonable bounds and truncate text to fit inside box.
+            let box_w = cell_width * 0.85; // 15% padding inside box
+            let label_scale = (13.0 * self.zoom).clamp(7.0, 24.0);
+            let detail_scale = (10.0 * self.zoom).clamp(7.0, 18.0);
+            // Truncate label to fit box width at current zoom
+            let max_label_chars = (box_w / (label_scale * 0.6)).floor() as usize;
+            let label = if node.label.len() > max_label_chars.max(5) {
+                format!("{}...", &node.label[..max_label_chars.saturating_sub(3)])
             } else {
                 node.label.clone()
             };
             ui.painter().text(
-                Pos2::new(cx, cy - 16.0),
+                Pos2::new(cx, cy - 16.0 * self.zoom),
                 Align2::CENTER_CENTER,
                 &label,
-                FontId::new(13.0, FontFamily::Proportional),
+                FontId::new(label_scale, FontFamily::Proportional),
                 crate::WHITE,
             );
 
@@ -719,27 +722,36 @@ impl ConnectionGraph {
             } else {
                 "Host".to_string()
             };
+            // Truncate type text to fit box
+            let max_type_chars = (box_w / (detail_scale * 0.55)).floor() as usize;
+            let type_text = if type_text.len() > max_type_chars.max(5) {
+                format!("{}...", &type_text[..max_type_chars.saturating_sub(3)])
+            } else {
+                type_text
+            };
             ui.painter().text(
-                Pos2::new(cx, cy + 2.0),
+                Pos2::new(cx, cy + 2.0 * self.zoom),
                 Align2::CENTER_CENTER,
                 &type_text,
-                FontId::new(11.0, FontFamily::Proportional),
+                FontId::new(detail_scale, FontFamily::Proportional),
                 crate::GRAY,
             );
 
+            let conns_text = format!("{} conns", node.connections);
             ui.painter().text(
-                Pos2::new(cx, cy + 18.0),
+                Pos2::new(cx, cy + 18.0 * self.zoom),
                 Align2::CENTER_CENTER,
-                &format!("{} conns", node.connections),
-                FontId::new(10.0, FontFamily::Proportional),
+                &conns_text,
+                FontId::new(detail_scale, FontFamily::Proportional),
                 Color32::ORANGE,
             );
 
+            let threat_text = format!("Threat: {}", node.threat_score);
             ui.painter().text(
-                Pos2::new(cx, cy + 30.0),
+                Pos2::new(cx, cy + 30.0 * self.zoom),
                 Align2::CENTER_CENTER,
-                &format!("Threat: {}", node.threat_score),
-                FontId::new(10.0, FontFamily::Proportional),
+                &threat_text,
+                FontId::new(detail_scale, FontFamily::Proportional),
                 node.color,
             );
 
@@ -804,13 +816,14 @@ impl ConnectionGraph {
 
         // Draw nodes with manual hit testing
         for (_id, node) in &self.nodes {
+            // Scale cell size by zoom
+            let cell_width = 300.0 * self.zoom;
+            let cell_height = 150.0 * self.zoom;
             // Use from_center_size so the rect is centered exactly at the node position
-            // at any zoom level. Using from_min_size with unscaled half-dimensions
-            // causes an offset that grows as zoom deviates from 1.0, making boxes
-            // appear shifted relative to where lines clip to their borders.
+            // at any zoom level
             let cell_rect = egui::Rect::from_center_size(
                 center + node.pos.to_vec2() * self.zoom,
-                Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
+                Vec2::new(cell_width, cell_height),
             );
 
             // Manual click test: check if mouse is within this cell rect
@@ -833,22 +846,29 @@ impl ConnectionGraph {
                 (255.0 * self.opacity) as u8,
             );
 
-            ui.painter().rect_filled(cell_rect, 8.0, fill_color);
-            ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(stroke_width, stroke_color_with_opacity));
+            ui.painter().rect_filled(cell_rect, 8.0 * self.zoom, fill_color);
+            ui.painter().rect_stroke(cell_rect, 8.0 * self.zoom, Stroke::new(stroke_width * self.zoom, stroke_color_with_opacity));
 
             let cx = cell_rect.center().x;
             let cy = cell_rect.center().y;
 
-            let label = if node.label.len() > 26 {
-                format!("{}...", &node.label[..23])
+            // Scale text with zoom so it stays readable and proportional at any zoom level.
+            // Clamp font sizes to reasonable bounds and truncate text to fit inside box.
+            let box_w = cell_width * 0.85; // 15% padding inside box
+            let label_scale = (13.0 * self.zoom).clamp(7.0, 24.0);
+            let detail_scale = (10.0 * self.zoom).clamp(7.0, 18.0);
+            // Truncate label to fit box width at current zoom
+            let max_label_chars = (box_w / (label_scale * 0.6)).floor() as usize;
+            let label = if node.label.len() > max_label_chars.max(5) {
+                format!("{}...", &node.label[..max_label_chars.saturating_sub(3)])
             } else {
                 node.label.clone()
             };
             ui.painter().text(
-                Pos2::new(cx, cy - 16.0),
+                Pos2::new(cx, cy - 16.0 * self.zoom),
                 Align2::CENTER_CENTER,
                 &label,
-                FontId::new(13.0, FontFamily::Proportional),
+                FontId::new(label_scale, FontFamily::Proportional),
                 crate::WHITE,
             );
 
@@ -857,27 +877,36 @@ impl ConnectionGraph {
             } else {
                 "Host".to_string()
             };
+            // Truncate type text to fit box
+            let max_type_chars = (box_w / (detail_scale * 0.55)).floor() as usize;
+            let type_text = if type_text.len() > max_type_chars.max(5) {
+                format!("{}...", &type_text[..max_type_chars.saturating_sub(3)])
+            } else {
+                type_text
+            };
             ui.painter().text(
-                Pos2::new(cx, cy + 2.0),
+                Pos2::new(cx, cy + 2.0 * self.zoom),
                 Align2::CENTER_CENTER,
                 &type_text,
-                FontId::new(11.0, FontFamily::Proportional),
+                FontId::new(detail_scale, FontFamily::Proportional),
                 crate::GRAY,
             );
 
+            let conns_text = format!("{} conns", node.connections);
             ui.painter().text(
-                Pos2::new(cx, cy + 18.0),
+                Pos2::new(cx, cy + 18.0 * self.zoom),
                 Align2::CENTER_CENTER,
-                &format!("{} conns", node.connections),
-                FontId::new(10.0, FontFamily::Proportional),
+                &conns_text,
+                FontId::new(detail_scale, FontFamily::Proportional),
                 Color32::ORANGE,
             );
 
+            let threat_text = format!("Threat: {}", node.threat_score);
             ui.painter().text(
-                Pos2::new(cx, cy + 30.0),
+                Pos2::new(cx, cy + 30.0 * self.zoom),
                 Align2::CENTER_CENTER,
-                &format!("Threat: {}", node.threat_score),
-                FontId::new(10.0, FontFamily::Proportional),
+                &threat_text,
+                FontId::new(detail_scale, FontFamily::Proportional),
                 node.color,
             );
 
