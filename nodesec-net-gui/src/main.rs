@@ -1104,9 +1104,24 @@ impl App {
         match self.app_sort_field {
             SortField::Process => {
                 if self.app_sort_dir == SortDir::Asc {
-                    apps.sort_by(|a, b| a.0.cmp(&b.0));
+                    apps.sort_by(|a, b| {
+                        a.0.cmp(&b.0)  // process name ascending
+                            .then_with(|| {
+                                // PID ascending as tiebreaker
+                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                pid_a.cmp(&pid_b)
+                            })
+                    });
                 } else {
-                    apps.sort_by(|a, b| b.0.cmp(&a.0));
+                    apps.sort_by(|a, b| {
+                        b.0.cmp(&a.0)  // process name descending
+                            .then_with(|| {
+                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                pid_a.cmp(&pid_b)
+                            })
+                    });
                 }
             }
             SortField::ThreatScore => {
@@ -1114,11 +1129,23 @@ impl App {
                     apps.sort_by(|a, b| {
                         a.2.cmp(&b.2)  // threat score ascending
                             .then_with(|| a.1.len().cmp(&b.1.len()))  // then connections ascending
+                            .then_with(|| {
+                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                pid_a.cmp(&pid_b)
+                            })
+                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
                     });
                 } else {
                     apps.sort_by(|a, b| {
                         b.2.cmp(&a.2)  // threat score descending
                             .then_with(|| b.1.len().cmp(&a.1.len()))  // then connections descending
+                            .then_with(|| {
+                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                pid_a.cmp(&pid_b)
+                            })
+                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
                     });
                 }
             }
@@ -1127,11 +1154,23 @@ impl App {
                     apps.sort_by(|a, b| {
                         a.1.len().cmp(&b.1.len())  // connections ascending
                             .then_with(|| a.2.cmp(&b.2))  // then threat score ascending
+                            .then_with(|| {
+                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                pid_a.cmp(&pid_b)
+                            })
+                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
                     });
                 } else {
                     apps.sort_by(|a, b| {
                         b.1.len().cmp(&a.1.len())  // connections descending
                             .then_with(|| b.2.cmp(&a.2))  // then threat score descending
+                            .then_with(|| {
+                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                                pid_a.cmp(&pid_b)
+                            })
+                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
                     });
                 }
             }
@@ -1139,6 +1178,12 @@ impl App {
                 apps.sort_by(|a, b| {
                     b.2.cmp(&a.2)  // threat score descending
                         .then_with(|| b.1.len().cmp(&a.1.len()))  // then connections descending
+                        .then_with(|| {
+                            let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                            let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
+                            pid_a.cmp(&pid_b)
+                        })
+                        .then_with(|| a.0.cmp(&b.0))  // then name ascending
                 });
             }
         }

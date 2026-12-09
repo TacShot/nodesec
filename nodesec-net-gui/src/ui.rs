@@ -373,7 +373,38 @@ pub fn render_connection_detail_topdown(
     if !dst_ip.is_loopback() && !dst_ip.is_multicast() {
         ui.label(egui::RichText::new("Domain Resolution").color(PRIMARY).strong());
         ui.add_space(4.0);
-        ui.label(egui::RichText::new("Reverse DNS: Not available (blocking lookup)").color(theme_muted_color(ui)).size(10.0));
+
+        // Check reverse DNS cache
+        let hostname = {
+            let cache = monitor_state.reverse_dns_cache.lock().unwrap();
+            cache.get(&dst_ip).cloned().flatten()
+        };
+
+        if let Some(hostname) = &hostname {
+            ui.label(egui::RichText::new(format!("Reverse DNS: {}", hostname)).color(theme_text_color(ui)).size(10.0));
+        } else {
+            // Check if a lookup is cached as "not found" (None means not found, missing key means not yet looked up)
+            let cache = monitor_state.reverse_dns_cache.lock().unwrap();
+            let is_cached = cache.contains_key(&dst_ip);
+            drop(cache);
+
+            if is_cached {
+                ui.label(egui::RichText::new("Reverse DNS: Unknown").color(theme_muted_color(ui)).size(10.0));
+            } else {
+                // Trigger async reverse DNS lookup
+                let ip = dst_ip;
+                let cache_clone = monitor_state.reverse_dns_cache.clone();
+                let ctx = ui.ctx().clone();
+                tokio::task::spawn_blocking(move || {
+                    let result = reverse_dns_lookup(ip);
+                    let mut cache = cache_clone.lock().unwrap();
+                    cache.insert(ip, result);
+                    // Request repaint so UI updates with resolved hostname
+                    ctx.request_repaint();
+                });
+                ui.label(egui::RichText::new("Reverse DNS: Resolving...").color(theme_muted_color(ui)).size(10.0));
+            }
+        }
         ui.add_space(4.0);
 
         // Common well-known ports mapping to likely services
@@ -386,6 +417,8 @@ pub fn render_connection_detail_topdown(
             53 => "DNS",
             110 => "POP3",
             143 => "IMAP",
+            993 => "IMAPS",
+            995 => "POP3S",
             3306 => "MySQL",
             5432 => "PostgreSQL",
             6379 => "Redis",
@@ -395,6 +428,14 @@ pub fn render_connection_detail_topdown(
             445 => "SMB",
             135 => "MS-RPC",
             139 => "NetBIOS",
+            5060 => "SIP",
+            5061 => "SIP-TLS",
+            1883 => "MQTT",
+            5672 => "AMQP",
+            6379 => "Redis",
+            27017 => "MongoDB",
+            9200 => "Elasticsearch",
+            5432 => "PostgreSQL",
             _ => "Unknown",
         };
         ui.horizontal(|ui| {
@@ -515,10 +556,12 @@ pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorSta
             return None;
         }
         let mut alerts_data: Vec<crate::state::AlertEntry> = alerts.clone();
-        // Multi-factor sort: threat score desc, then timestamp desc (newest first)
+        // Multi-factor sort: threat score desc, then timestamp desc (newest first), then PID asc, then name asc
         alerts_data.sort_by(|a, b| {
             b.threat_score.cmp(&a.threat_score)
                 .then_with(|| b.timestamp.cmp(&a.timestamp))
+                .then_with(|| a.pid.cmp(&b.pid))
+                .then_with(|| a.process_name.cmp(&b.process_name))
         });
         alerts_data
     };
@@ -933,10 +976,24 @@ pub fn render_settings(
                     ui.add_space(4.0);
 
                     let mut suggestions: Vec<_> = suspicious_procs.into_iter().collect();
-                    // Multi-factor sort: threat score desc, then connection count desc
+                    // Multi-factor sort: threat score desc, connections desc, then PID asc, then process name asc
                     suggestions.sort_by(|a, b| {
                         b.1 .1.cmp(&a.1 .1)  // threat score descending
                             .then_with(|| b.1 .2.cmp(&a.1 .2))  // connection count descending
+                            .then_with(|| {
+                                // PID ascending as tiebreaker
+                                let pid_a = a.1 .0;
+                                let pid_b = b.1 .0;
+                                pid_a.cmp(&pid_b)
+                            })
+                            .then_with(|| {
+                                // Process name ascending as final tiebreaker
+                                let parts_a: Vec<&str> = a.0.splitn(2, ':').collect();
+                                let parts_b: Vec<&str> = b.0.splitn(2, ':').collect();
+                                let name_a = parts_a.first().unwrap_or(&"unknown");
+                                let name_b = parts_b.first().unwrap_or(&"unknown");
+                                name_a.cmp(name_b)
+                            })
                     });
 
                     // Deduplicate by process_name + pid
@@ -1650,4 +1707,45 @@ pub fn block_ip(ip: &str, pid: u32, process_name: &str, monitor_state: &crate::s
         success: true,
         details: format!("Blocked IP {} for process {}", ip, process_name),
     });
+}
+
+/// Perform reverse DNS lookup using system tools (dig on Unix, nslookup on Windows)
+/// Runs in spawn_blocking to avoid blocking the UI thread
+fn reverse_dns_lookup(ip: std::net::IpAddr) -> Option<String> {
+    let output = if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
+        std::process::Command::new("dig")
+            .args(["+short", "-x", &ip.to_string()])
+            .output()
+            .ok()?
+    } else if cfg!(target_os = "windows") {
+        std::process::Command::new("nslookup")
+            .args([&ip.to_string()])
+            .output()
+            .ok()?
+    } else {
+        return None;
+    };
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for line in stdout.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        // Skip NXDOMAIN and error responses
+        if line.contains("NXDOMAIN")
+            || line.contains("** server can't find")
+            || line.contains("Non-existent domain")
+            || line.contains("timed out")
+            || line.contains("connection timed")
+        {
+            return None;
+        }
+        // Remove trailing dot from FQDN
+        let hostname = line.trim_end_matches('.');
+        if !hostname.is_empty() {
+            return Some(hostname.to_string());
+        }
+    }
+    None
 }

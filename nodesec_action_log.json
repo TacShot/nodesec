@@ -1,0 +1,24 @@
+[
+  {
+    "timestamp": "13:37:27",
+    "action": "IgnoreRuleAdd",
+    "pid": 59500,
+    "process_name": "Hermes",
+    "port": null,
+    "ip": null,
+    "rule": "Ignore process: Hermes (PID: 59500)",
+    "success": true,
+    "details": "Added ignore rule: Ignore process: Hermes (PID: 59500)"
+  },
+  {
+    "timestamp": "13:37:26",
+    "action": "IgnoreRuleAdd",
+    "pid": 99996,
+    "process_name": "python3.1",
+    "port": null,
+    "ip": null,
+    "rule": "Ignore process: python3.1 (PID: 99996)",
+    "success": true,
+    "details": "Added ignore rule: Ignore process: python3.1 (PID: 99996)"
+  }
+]

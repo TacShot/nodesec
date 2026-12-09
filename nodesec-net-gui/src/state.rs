@@ -359,6 +359,7 @@ pub struct MonitorState {
     pub crypto_miner_rulebook: Arc<Mutex<nodesec_core::models::CryptoMinerRulebook>>,
     pub root_status: Arc<Mutex<RootStatus>>,
     pub terminated_pids: Arc<Mutex<std::collections::HashSet<u32>>>,
+    pub reverse_dns_cache: Arc<Mutex<std::collections::HashMap<std::net::IpAddr, Option<String>>>>,
 }
 
 /// Root privilege status
@@ -395,6 +396,7 @@ impl MonitorState {
             crypto_miner_rulebook: Arc::new(Mutex::new(nodesec_core::models::CryptoMinerRulebook::new())),
             root_status: Arc::new(Mutex::new(RootStatus::default())),
             terminated_pids: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            reverse_dns_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
     
