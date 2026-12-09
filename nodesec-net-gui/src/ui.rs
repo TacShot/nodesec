@@ -1510,10 +1510,14 @@ pub fn render_connection_graph(ui: &mut egui::Ui, graph: &mut crate::graphs::Con
     ui.separator();
 
     let connections = monitor_state.connections.lock().unwrap();
-    graph.update(&connections);
+    let conns: Vec<_> = connections.iter().cloned().collect();
     drop(connections);
 
+    graph.update_data(&conns);
+
     let rect = ui.available_rect_before_wrap();
+    graph.compute_layout(rect.width(), rect.height());
+
     graph.render(ui);
 
     // Selected node detail (top-to-bottom per-tab details pane)

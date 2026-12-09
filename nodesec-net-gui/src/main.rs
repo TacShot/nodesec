@@ -264,7 +264,7 @@ impl App {
             }
         }
 
-        self.graph.update(&connections);
+        self.graph.update_data(&connections);
     }
 
     fn render_dashboard(&mut self, ui: &mut egui::Ui) {
