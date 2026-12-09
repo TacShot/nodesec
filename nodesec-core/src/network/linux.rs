@@ -1,6 +1,6 @@
 //! Linux network monitoring using /proc/net/tcp and netlink sockets
 
-use crate::models::{MonitorMode, NetworkProtocol, Platform, ExclusionList};
+use crate::models::{MonitorMode, NetworkProtocol, ConnectionState, Platform, ExclusionList};
 use crate::network::common::{NetworkConnection, NetworkMonitor};
 use anyhow::Result;
 use std::collections::VecDeque;
@@ -205,6 +205,7 @@ impl LinuxNetworkMonitor {
             src_port,
             dst_port,
             protocol,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,

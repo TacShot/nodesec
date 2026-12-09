@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 
 // Re-export from models
 pub use crate::models::{
-    MonitorMode, NetworkConnection, NetworkProtocol, Platform,
+    MonitorMode, NetworkConnection, NetworkProtocol, ConnectionState, Platform,
     WSMessage, AgentInfo, RuleSet, ThreatAlert, DetectionRule, ExclusionList,
 };
 

@@ -1505,7 +1505,7 @@ pub fn render_process_tree(
 }
 
 /// Render connection graph with QRadar styling
-pub fn render_connection_graph(ui: &mut egui::Ui, graph: &mut crate::graph::ConnectionGraph, monitor_state: &crate::state::MonitorState) {
+pub fn render_connection_graph(ui: &mut egui::Ui, graph: &mut crate::graphs::ConnectionGraph, monitor_state: &crate::state::MonitorState) {
     ui.heading(egui::RichText::new("Connection Graph").color(PRIMARY).strong());
     ui.separator();
 

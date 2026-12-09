@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Mutex};
 use nodesec_core::{
-    models::{NetworkConnection, NetworkProtocol, Platform},
+    models::{NetworkConnection, NetworkProtocol, ConnectionState, Platform},
     network::{linux::LinuxNetworkMonitor, macos::MacOSNetworkMonitor, windows::WindowsNetworkMonitor, common::NetworkMonitor},
 };
 
@@ -718,6 +718,7 @@ pub async fn run_net_tui(_interface: Option<String>, interval: u64) -> Result<()
                         src_port: 0,
                         dst_port: 0,
                         protocol: NetworkProtocol::Tcp,
+                        state: ConnectionState::Established,
                         process_name: format!("SCAN_ERROR: {}", e),
                         process_path: None,
                         command_line: None,

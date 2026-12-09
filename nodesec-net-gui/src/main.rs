@@ -5,19 +5,20 @@ use std::env;
 use std::time::{Duration, Instant};
 use std::collections::VecDeque;
 use tokio::runtime;
-use nodesec_core::models::Platform;
+use nodesec_core::models::{ConnectionState, Platform};
 use serde_json::{Map, Value};
 use nodesec_core::audit::AuditEngine;
 
 mod state;
 mod monitor;
 mod ui;
-mod graph;
+mod application_list;
+mod graphs;
 
 use crate::state::{FilterSettings, RootStatus};
 use nodesec_core::models::{ConnectedDevice, DeviceType};
 use dirs;
-use crate::graph::ConnectionGraph;
+use crate::graphs::ConnectionGraph;
 
 // QRadar-inspired color palette
 const NAVY_BG: egui::Color32 = egui::Color32::from_rgb(15, 23, 42);      // Deep navy background
@@ -39,11 +40,12 @@ const LIGHT_TEXT: egui::Color32 = egui::Color32::from_rgb(15, 23, 42);       // 
 const LIGHT_MUTED: egui::Color32 = egui::Color32::from_rgb(100, 116, 139);   // Muted text for light theme
 
 #[derive(Clone, Copy, PartialEq)]
-enum Tab {
+pub enum Tab {
     Dashboard,
     Connections,
     ProcessTree,
-    ConnectionGraph,
+    ApplicationList,
+    Graph,
     Alerts,
     Statistics,
     Audit,
@@ -58,7 +60,8 @@ impl Tab {
             Tab::Dashboard => "Dashboard",
             Tab::Connections => "Connections",
             Tab::ProcessTree => "Process Tree",
-            Tab::ConnectionGraph => "Application List",
+            Tab::ApplicationList => "Application List",
+            Tab::Graph => "Graph",
             Tab::Alerts => "Alerts",
             Tab::Statistics => "Statistics",
             Tab::Audit => "Audit",
@@ -199,7 +202,7 @@ impl App {
             selected_connection_id: None,
             selected_process: None,
             selected_graph_node: None,
-            graph: ConnectionGraph::new(monitor_state_for_graph),
+            graph: ConnectionGraph::new(),
             filter: FilterSettings::default(),
             details_selected_tab: Tab::Dashboard,
             details_selected_conn: None,
@@ -825,478 +828,6 @@ impl App {
 
     }
 
-    fn render_connection_graph(&mut self, ui: &mut egui::Ui) {
-        // Cell-based graph: rounded rectangles connected by lines with pan/zoom
-        ui.heading(egui::RichText::new("Connection Graph (Cell View)").color(ORANGE));
-        ui.separator();
-
-        ui.label(egui::RichText::new("Cells = processes • Lines = shared connections • Right-drag to pan • Click cell for details").color(GRAY).size(11.0));
-        ui.separator();
-
-        let terminated = self.monitor_state.terminated_pids.lock().unwrap().clone();
-        let connections: Vec<crate::state::ConnectionItem> = self
-            .monitor_state
-            .connections
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|item| self.filter.matches(item) && !terminated.contains(&item.connection.pid))
-            .cloned()
-            .collect();
-
-        if connections.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No connections captured yet. Click \"Start Monitoring\" or \"Refresh Now\" to begin capturing connections.").color(GRAY));
-            });
-            return;
-        }
-
-        // Group connections by process (pid + name) to create process cells
-        use std::collections::HashMap;
-        let mut process_cells: HashMap<String, Vec<&crate::state::ConnectionItem>> = HashMap::new();
-        for item in &connections {
-            // Only show processes with real PIDs (root required for lsof)
-            if item.connection.pid == 0 && item.connection.process_name == "unknown" {
-                continue;
-            }
-            let key = format!("{}:{}", item.connection.pid, item.connection.process_name);
-            process_cells.entry(key).or_default().push(item);
-        }
-
-        let mut cells: Vec<(String, Vec<&crate::state::ConnectionItem>, egui::Color32)> = process_cells
-            .into_iter()
-            .map(|(key, conns)| {
-                let max_threat = conns.iter().map(|c| c.connection.threat_score).max().unwrap_or(0);
-                let color = match max_threat {
-                    0..=25 => GREEN,
-                    26..=49 => YELLOW,
-                    50..=74 => ORANGE,
-                    75..=89 => egui::Color32::from_rgb(255, 100, 100),
-                    _ => RED,
-                };
-                (key, conns, color)
-            })
-            .collect();
-
-        // Sort cells by threat score descending
-        cells.sort_by(|a, b| b.1.iter().map(|c| c.connection.threat_score).max().unwrap_or(0)
-            .cmp(&a.1.iter().map(|c| c.connection.threat_score).max().unwrap_or(0))
-            .then_with(|| a.0.cmp(&b.0)));
-
-        // Layout parameters
-        let cell_width = 300.0;
-        let cell_height = 110.0;
-        let cell_spacing = 25.0;
-        let total_height = cells.len() as f32 * (cell_height + cell_spacing) + cell_spacing;
-
-        let available = ui.available_rect_before_wrap();
-
-        // Handle pan input - only pan when RIGHT mouse button is held down
-        let mut offset = self.graph_offset;
-
-        // Drag to pan: only when right mouse button is held
-        if ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
-            let drag_delta = ui.input(|i| i.pointer.delta());
-            if drag_delta.length_sq() > 0.0 {
-                offset += drag_delta;
-                self.graph_offset = offset;
-            }
-        }
-
-        // Draw cells using painter (avoids clipping issues with ui.label)
-        let mut cell_rects: Vec<(egui::Rect, String)> = Vec::new();
-
-        let mut x = cell_spacing;
-        let x_offset = available.min.x + offset.x;
-        let center_y = available.top() + cell_height / 2.0 + offset.y;
-
-        for (i, (key, conns, cell_color)) in cells.iter().enumerate() {
-            let cell_rect = egui::Rect::from_min_size(
-                egui::pos2(x_offset + x, center_y - cell_height / 2.0),
-                egui::vec2(cell_width, cell_height),
-            );
-
-            // Draw connecting line from previous cell to this cell
-            if i > 0 {
-                let prev_right = egui::pos2(x_offset + x - cell_spacing / 2.0, center_y);
-                let this_left = egui::pos2(x_offset + x, center_y);
-                ui.painter().line_segment(
-                    [prev_right, this_left],
-                    egui::Stroke::new(2.0, GRAY),
-                );
-            }
-
-            // Cell frame
-            let is_selected = self.details_selected_node == Some(key.clone());
-            let stroke_color = if is_selected { WHITE } else { *cell_color };
-
-            ui.painter().rect_filled(
-                cell_rect,
-                8.0,
-                egui::Color32::from_rgb(40, 40, 40),
-            );
-            ui.painter().rect_stroke(
-                cell_rect,
-                8.0,
-                egui::Stroke::new(2.0, stroke_color),
-            );
-
-            // Draw text using painter (no clipping issues)
-            let cell_pid: u32 = key.split(':').next().unwrap_or(&"0").parse().unwrap_or(0);
-            let display_name = if cell_pid == 0 {
-                "Unknown Process".to_string()
-            } else {
-                key.split(':').nth(1).unwrap_or(&key).to_string()
-            };
-
-            // Name (vertical center)
-            ui.painter().text(
-                egui::pos2(x_offset + x + cell_width / 2.0, center_y - 10.0),
-                egui::Align2::CENTER_CENTER,
-                &display_name,
-                egui::FontId::new(13.0, egui::FontFamily::Proportional),
-                WHITE,
-            );
-            // PID
-            ui.painter().text(
-                egui::pos2(x_offset + x + cell_width / 2.0, center_y + 6.0),
-                egui::Align2::CENTER_CENTER,
-                &format!("PID: {}", cell_pid),
-                egui::FontId::new(10.0, egui::FontFamily::Proportional),
-                GRAY,
-            );
-            // Connections count
-            ui.painter().text(
-                egui::pos2(x_offset + x + cell_width / 2.0, center_y + 22.0),
-                egui::Align2::CENTER_CENTER,
-                &format!("Connections: {}", conns.len()),
-                egui::FontId::new(11.0, egui::FontFamily::Proportional),
-                ORANGE,
-            );
-            // Max threat
-            ui.painter().text(
-                egui::pos2(x_offset + x + cell_width / 2.0, center_y + 38.0),
-                egui::Align2::CENTER_CENTER,
-                &format!("Max Threat: {}", conns.iter().map(|c| c.connection.threat_score).max().unwrap_or(0)),
-                egui::FontId::new(10.0, egui::FontFamily::Proportional),
-                *cell_color,
-            );
-
-            cell_rects.push((cell_rect, key.clone()));
-
-            x += cell_width + cell_spacing;
-        }
-
-        // Clickable overlays for each cell
-        for (cell_rect, cell_key) in cell_rects.iter() {
-            let widget_id = format!("cg_cell_{}", cell_key);
-            let response = ui.interact(
-                *cell_rect,
-                ui.id().with(widget_id),
-                egui::Sense::click(),
-            );
-            if response.clicked() {
-                self.details_selected_node = Some(cell_key.clone());
-                self.details_selected_tab = Tab::ConnectionGraph;
-                // Find the first connection for this cell's process
-                if let Some(item) = connections.iter().find(|item| {
-                    let c = &item.connection;
-                    let k = format!("{}:{}", c.pid, c.process_name);
-                    k == *cell_key
-                }) {
-                    self.details_selected_conn = Some(item.connection.clone());
-                }
-            }
-        }
-
-        // Set minimum scrollable size
-        ui.set_min_size(egui::vec2(x, available.height()));
-    }
-
-    fn render_application_list(&mut self, ui: &mut egui::Ui) {
-        ui.heading(egui::RichText::new("Application List").color(ORANGE).strong());
-        ui.separator();
-        ui.add_space(4.0);
-
-        ui.label(egui::RichText::new("Applications with network connections").color(GRAY).size(11.0));
-        ui.add_space(8.0);
-
-        // Sort controls
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Sort by:").color(TEXT_MUTED).size(10.0));
-            let sort_label = match self.app_sort_field {
-                SortField::Process => "Name",
-                SortField::ThreatScore => "Threat",
-                SortField::Connections => "Conns",
-                _ => "Name",
-            };
-            let sort_icon = match self.app_sort_dir {
-                SortDir::Asc => "▲",
-                SortDir::Desc => "▼",
-            };
-            if ui.button(format!("{} {}", sort_label, sort_icon)).clicked() {
-                self.app_sort_dir.toggle();
-            }
-            ui.add_space(8.0);
-            if ui.button("Name ▲▼").clicked() {
-                if self.app_sort_field == SortField::Process {
-                    self.app_sort_dir.toggle();
-                } else {
-                    self.app_sort_field = SortField::Process;
-                    self.app_sort_dir = SortDir::Asc;
-                }
-            }
-            if ui.button("Threat ▲▼").clicked() {
-                if self.app_sort_field == SortField::ThreatScore {
-                    self.app_sort_dir.toggle();
-                } else {
-                    self.app_sort_field = SortField::ThreatScore;
-                    self.app_sort_dir = SortDir::Desc;
-                }
-            }
-            if ui.button("Conns ▲▼").clicked() {
-                if self.app_sort_field == SortField::Connections {
-                    self.app_sort_dir.toggle();
-                } else {
-                    self.app_sort_field = SortField::Connections;
-                    self.app_sort_dir = SortDir::Desc;
-                }
-            }
-        });
-        ui.add_space(8.0);
-
-        let connections = self.monitor_state.connections.lock().unwrap();
-        let terminated = self.monitor_state.terminated_pids.lock().unwrap().clone();
-
-        // Group connections by process name (clone into owned data to avoid borrow issues)
-        use std::collections::HashMap;
-        let mut app_map: HashMap<String, Vec<crate::state::ConnectionItem>> = HashMap::new();
-        for item in connections.iter() {
-            if terminated.contains(&item.connection.pid) {
-                continue;
-            }
-            let key = if item.connection.process_name.is_empty() {
-                "unknown".to_string()
-            } else {
-                item.connection.process_name.clone()
-            };
-            app_map.entry(key).or_default().push(item.clone());
-        }
-        drop(connections);
-
-        if app_map.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(egui::RichText::new("No applications with network connections captured yet.").color(GRAY));
-            });
-            return;
-        }
-
-        // Build app list with sort keys
-        let mut apps: Vec<(String, Vec<crate::state::ConnectionItem>, u8)> = app_map
-            .into_iter()
-            .map(|(name, conns)| {
-                let max_threat = conns.iter().map(|c| c.connection.threat_score).max().unwrap_or(0);
-                (name, conns, max_threat)
-            })
-            .collect();
-
-        // Apply sort
-        match self.app_sort_field {
-            SortField::Process => {
-                if self.app_sort_dir == SortDir::Asc {
-                    apps.sort_by(|a, b| {
-                        a.0.cmp(&b.0)  // process name ascending
-                            .then_with(|| {
-                                // PID ascending as tiebreaker
-                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                pid_a.cmp(&pid_b)
-                            })
-                    });
-                } else {
-                    apps.sort_by(|a, b| {
-                        b.0.cmp(&a.0)  // process name descending
-                            .then_with(|| {
-                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                pid_a.cmp(&pid_b)
-                            })
-                    });
-                }
-            }
-            SortField::ThreatScore => {
-                if self.app_sort_dir == SortDir::Asc {
-                    apps.sort_by(|a, b| {
-                        a.2.cmp(&b.2)  // threat score ascending
-                            .then_with(|| a.1.len().cmp(&b.1.len()))  // then connections ascending
-                            .then_with(|| {
-                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                pid_a.cmp(&pid_b)
-                            })
-                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
-                    });
-                } else {
-                    apps.sort_by(|a, b| {
-                        b.2.cmp(&a.2)  // threat score descending
-                            .then_with(|| b.1.len().cmp(&a.1.len()))  // then connections descending
-                            .then_with(|| {
-                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                pid_a.cmp(&pid_b)
-                            })
-                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
-                    });
-                }
-            }
-            SortField::Connections => {
-                if self.app_sort_dir == SortDir::Asc {
-                    apps.sort_by(|a, b| {
-                        a.1.len().cmp(&b.1.len())  // connections ascending
-                            .then_with(|| a.2.cmp(&b.2))  // then threat score ascending
-                            .then_with(|| {
-                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                pid_a.cmp(&pid_b)
-                            })
-                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
-                    });
-                } else {
-                    apps.sort_by(|a, b| {
-                        b.1.len().cmp(&a.1.len())  // connections descending
-                            .then_with(|| b.2.cmp(&a.2))  // then threat score descending
-                            .then_with(|| {
-                                let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                                pid_a.cmp(&pid_b)
-                            })
-                            .then_with(|| a.0.cmp(&b.0))  // then name ascending
-                    });
-                }
-            }
-            _ => {
-                apps.sort_by(|a, b| {
-                    b.2.cmp(&a.2)  // threat score descending
-                        .then_with(|| b.1.len().cmp(&a.1.len()))  // then connections descending
-                        .then_with(|| {
-                            let pid_a = a.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                            let pid_b = b.1.first().map(|c| c.connection.pid).unwrap_or(0);
-                            pid_a.cmp(&pid_b)
-                        })
-                        .then_with(|| a.0.cmp(&b.0))  // then name ascending
-                });
-            }
-        }
-
-        // Summary count
-        ui.label(
-            egui::RichText::new(format!("{} application(s) with network activity", apps.len()))
-                .color(WHITE)
-                .strong(),
-        );
-        ui.add_space(8.0);
-
-        for (name, conns, max_threat) in apps {
-            let threat_color = match max_threat {
-                0..=25 => GREEN,
-                26..=49 => YELLOW,
-                50..=74 => ORANGE,
-                75..=89 => egui::Color32::from_rgb(255, 100, 100),
-                _ => RED,
-            };
-
-            // Get unique destination IPs
-            let mut dest_ips: Vec<&std::net::IpAddr> = conns.iter().map(|c| &c.connection.dst_ip).collect();
-            dest_ips.sort();
-            dest_ips.dedup();
-
-            // Get unique destination ports
-            let mut dest_ports: Vec<u16> = conns.iter().map(|c| c.connection.dst_port).collect();
-            dest_ports.sort();
-            dest_ports.dedup();
-
-            // Get process path from first connection
-            let process_path = conns.iter().find_map(|c| c.connection.process_path.clone());
-
-            ui.group(|ui| {
-                ui.set_min_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    // App name and threat score
-                    ui.label(
-                        egui::RichText::new(&name)
-                            .color(threat_color)
-                            .size(13.0)
-                            .strong(),
-                    );
-                    ui.add_space(16.0);
-                    ui.colored_label(
-                        threat_color,
-                        egui::RichText::new(format!("Threat: {}", max_threat)).size(11.0),
-                    );
-                    ui.add_space(16.0);
-                    ui.label(
-                        egui::RichText::new(format!("{} conns", conns.len()))
-                            .color(TEXT_MUTED)
-                            .size(11.0),
-                    );
-
-                    // Action buttons
-                    ui.add_space(16.0);
-                    if ui.button("Terminate").clicked() {
-                        if let Some(first_conn) = conns.first() {
-                            let pid = first_conn.connection.pid;
-                            let pname = first_conn.connection.process_name.clone();
-                            crate::monitor::terminate_process(pid, &pname, &self.monitor_state);
-                            self.monitor_state.terminated_pids.lock().unwrap().insert(pid);
-                        }
-                    }
-                    if let Some(path) = &process_path {
-                        if ui.button("Open Folder").clicked() {
-                            #[cfg(target_os = "macos")]
-                            {
-                                let _ = std::process::Command::new("open")
-                                    .args(["-R", path])
-                                    .spawn();
-                            }
-                            #[cfg(target_os = "linux")]
-                            {
-                                let _ = std::process::Command::new("xdg-open")
-                                    .args([std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."))])
-                                    .spawn();
-                            }
-                            #[cfg(target_os = "windows")]
-                            {
-                                let _ = std::process::Command::new("explorer")
-                                    .args(["/select,", path])
-                                    .spawn();
-                            }
-                        }
-                        if ui.button("Copy Path").clicked() {
-                            ui.output_mut(|o| o.copied_text = path.clone());
-                        }
-                    }
-                });
-
-                // Destinations
-                let dest_str: Vec<String> = dest_ips.iter().map(|ip| ip.to_string()).collect();
-                ui.label(egui::RichText::new("Destinations:").color(TEXT_MUTED).size(10.0));
-                ui.label(egui::RichText::new(dest_str.join(", ")).color(WHITE).size(11.0));
-
-                // Ports
-                let port_str: Vec<String> = dest_ports.iter().map(|p| p.to_string()).collect();
-                ui.label(egui::RichText::new("Ports:").color(TEXT_MUTED).size(10.0));
-                ui.label(egui::RichText::new(port_str.join(", ")).color(WHITE).size(11.0));
-
-                // Path
-                if let Some(path) = &process_path {
-                    ui.label(egui::RichText::new("Path:").color(TEXT_MUTED).size(10.0));
-                    ui.label(egui::RichText::new(path).color(WHITE).size(10.0));
-                }
-
-                ui.add_space(4.0);
-            });
-        }
-    }
 
     fn render_devices(&mut self, ui: &mut egui::Ui) {
         ui.heading(egui::RichText::new("Connected Devices").color(ORANGE));
@@ -1396,6 +927,7 @@ impl App {
                         src_port: 0,
                         dst_port: alert.dst_port,
                         protocol: nodesec_core::models::NetworkProtocol::Tcp,
+                        state: ConnectionState::Established,
                         process_name: alert.process_name.clone(),
                         process_path: None,
                         command_line: None,
@@ -1532,7 +1064,7 @@ impl App {
         });
     }
 
-    fn render_graph_node_detail(&mut self, ui: &mut egui::Ui, node: &crate::graph::GraphNode) {
+    fn render_graph_node_detail(&mut self, ui: &mut egui::Ui, node: &crate::graphs::GraphNode) {
         ui.heading(egui::RichText::new(&node.label).color(node.color).strong());
         ui.separator();
 
@@ -2454,7 +1986,7 @@ impl eframe::App for App {
                 ui.add_space(8.0);
                 for tab in [
                     Tab::Dashboard, Tab::Connections, Tab::ProcessTree,
-                    Tab::ConnectionGraph, Tab::Alerts, Tab::Statistics,
+                    Tab::ApplicationList, Tab::Graph, Tab::Alerts, Tab::Statistics,
                     Tab::Audit, Tab::Reports, Tab::Devices, Tab::Settings
                 ] {
                     let selected = self.selected_tab == tab;
@@ -2486,7 +2018,8 @@ impl eframe::App for App {
                 Tab::Dashboard => self.render_dashboard(ui),
                 Tab::Connections => self.render_connections(ui),
                 Tab::ProcessTree => self.render_process_tree(ui),
-                Tab::ConnectionGraph => self.render_application_list(ui),
+                Tab::ApplicationList => self.render_application_list(ui),
+                Tab::Graph => self.render_graph(ui),
                 Tab::Alerts => {
                     if let Some(alert_idx) = crate::ui::render_alerts(ui, &self.monitor_state) {
                         self.details_selected_alert = Some(alert_idx);
@@ -2549,16 +2082,87 @@ impl eframe::App for App {
                                 });
                             }
                         }
-                        Tab::ConnectionGraph => {
-                            if let Some(ref conn) = self.details_selected_conn {
-                                let item = crate::state::ConnectionItem {
-                                    connection: conn.clone(),
-                                    threat_level: crate::state::ThreatLevel::from_score(conn.threat_score),
-                                };
-                                crate::ui::render_connection_detail_topdown(ui, &item, &self.monitor_state);
+                        Tab::ApplicationList => {
+                            if let Some(ref node_id) = self.details_selected_node {
+                                let graph_nodes = &self.graph.nodes;
+                                if let Some(node) = graph_nodes.get(node_id.as_str()) {
+                                    ui.heading(egui::RichText::new("Application Details").color(PRIMARY).strong());
+                                    ui.separator();
+                                    ui.add_space(4.0);
+                                    crate::ui::detail_row(ui, "ID", &node.id);
+                                    crate::ui::detail_row(ui, "Label", &node.label);
+                                    crate::ui::detail_row(ui, "Type", if node.is_process { "Process" } else { "Host" });
+                                    if let Some(pid) = node.pid {
+                                        crate::ui::detail_row(ui, "PID", &pid.to_string());
+                                    }
+                                    crate::ui::detail_row(ui, "Process", &node.process_name);
+                                    if let Some(iface) = &node.interface {
+                                        crate::ui::detail_row(ui, "Interface/Type", iface);
+                                    }
+                                    if let Some(ip) = &node.remote_ip {
+                                        crate::ui::detail_row(ui, "Remote IP", ip);
+                                    }
+                                    if let Some(port) = node.remote_port {
+                                        crate::ui::detail_row(ui, "Remote Port", &port.to_string());
+                                    }
+                                    crate::ui::detail_row(ui, "Connections", &node.connections.to_string());
+                                    crate::ui::detail_row(ui, "Threat Score", &node.threat_score.to_string());
+                                } else {
+                                    ui.centered_and_justified(|ui| {
+                                        ui.label(egui::RichText::new("Select an application to view details").color(TEXT_MUTED));
+                                    });
+                                }
+                                drop(graph_nodes);
                             } else {
                                 ui.centered_and_justified(|ui| {
-                                    ui.label(egui::RichText::new("Click on a connection to view details").color(TEXT_MUTED));
+                                    ui.label(egui::RichText::new("Click on an application to view details").color(TEXT_MUTED));
+                                });
+                            }
+                        }
+                        Tab::Graph => {
+                            if let Some(ref node_id) = self.details_selected_node {
+                                let graph_nodes = &self.graph.nodes;
+                                if let Some(node) = graph_nodes.get(node_id.as_str()) {
+                                    ui.heading(egui::RichText::new("Graph Node Details").color(PRIMARY).strong());
+                                    ui.separator();
+                                    ui.add_space(4.0);
+                                    crate::ui::detail_row(ui, "ID", &node.id);
+                                    crate::ui::detail_row(ui, "Label", &node.label);
+                                    crate::ui::detail_row(ui, "Type", if node.is_process { "Process" } else { "Host" });
+                                    if let Some(pid) = node.pid {
+                                        crate::ui::detail_row(ui, "PID", &pid.to_string());
+                                    }
+                                    crate::ui::detail_row(ui, "Process", &node.process_name);
+                                    if let Some(iface) = &node.interface {
+                                        crate::ui::detail_row(ui, "Interface/Type", iface);
+                                    }
+                                    if let Some(ip) = &node.remote_ip {
+                                        crate::ui::detail_row(ui, "Remote IP", ip);
+                                    }
+                                    if let Some(port) = node.remote_port {
+                                        crate::ui::detail_row(ui, "Remote Port", &port.to_string());
+                                    }
+                                    crate::ui::detail_row(ui, "Connections", &node.connections.to_string());
+                                    crate::ui::detail_row(ui, "Threat Score", &node.threat_score.to_string());
+
+                                    if node.is_process {
+                                        ui.horizontal(|ui| {
+                                            if ui.button("[Terminate]").clicked() {
+                                                if let Some(pid) = node.pid {
+                                                    crate::ui::terminate_process(pid, &node.process_name, &self.monitor_state);
+                                                }
+                                            }
+                                        });
+                                    }
+                                } else {
+                                    ui.centered_and_justified(|ui| {
+                                        ui.label(egui::RichText::new("Select a graph node to view details").color(TEXT_MUTED));
+                                    });
+                                }
+                                drop(graph_nodes);
+                            } else {
+                                ui.centered_and_justified(|ui| {
+                                    ui.label(egui::RichText::new("Click on a graph node to view details").color(TEXT_MUTED));
                                 });
                             }
                         }
@@ -2672,7 +2276,7 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             selected_connection_id: None,
             selected_process: None,
             selected_graph_node: None,
-            graph: ConnectionGraph::new(monitor_state_for_graph),
+            graph: ConnectionGraph::new(),
             filter: FilterSettings::default(),
             details_selected_tab: Tab::Dashboard,
             details_selected_conn: None,

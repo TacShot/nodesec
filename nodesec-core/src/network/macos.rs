@@ -1,6 +1,6 @@
 //! macOS network monitoring using libproc and NetworkExtension
 
-use crate::models::{MonitorMode, NetworkProtocol, Platform, ExclusionList};
+use crate::models::{MonitorMode, NetworkProtocol, ConnectionState, Platform, ExclusionList};
 use serde_json::{Map, Value};
 use crate::network::common::{NetworkConnection, NetworkMonitor};
 use anyhow::{Context, Result};
@@ -75,6 +75,7 @@ impl MacOSNetworkMonitor {
             src_port,
             dst_port,
             protocol,
+            state: ConnectionState::Established,
             process_name: "unknown".to_string(),
             process_path: None,
             command_line: None,
@@ -435,6 +436,7 @@ let name = parts[8..].join(" ");
             src_port,
             dst_port,
             protocol,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,
@@ -710,6 +712,7 @@ let name = parts[8..].join(" ");
             src_port,
             dst_port,
             protocol,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,

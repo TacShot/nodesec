@@ -142,10 +142,41 @@ pub const MAX_CONNECTIONS: usize = 10000;
 
 /// Filter settings for connections
 #[derive(Debug, Clone)]
+pub enum ConnectionType {
+    Process,
+    Tcp,
+    Udp,
+    Bluetooth,
+    Wired,
+    Wireless,
+    Usb,
+    Local,
+    Browser,
+    Unknown,
+}
+
+impl ConnectionType {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ConnectionType::Process => "Process",
+            ConnectionType::Tcp => "TCP",
+            ConnectionType::Udp => "UDP",
+            ConnectionType::Bluetooth => "Bluetooth",
+            ConnectionType::Wired => "Wired",
+            ConnectionType::Wireless => "Wireless",
+            ConnectionType::Usb => "USB",
+            ConnectionType::Local => "Local",
+            ConnectionType::Browser => "Browser",
+            ConnectionType::Unknown => "Unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct FilterSettings {
     pub process_name: String,
     pub pid: Option<u32>,
-    pub connection_type: Option<crate::graph::ConnectionType>,
+    pub connection_type: Option<ConnectionType>,
     pub interface: String,
     pub min_threat_score: u8,
     pub max_threat_score: u8,

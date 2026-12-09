@@ -10,7 +10,7 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use nodesec_core::{
-    models::{NetworkConnection, NetworkProtocol, Platform, ThreatAlert},
+    models::{NetworkConnection, NetworkProtocol, ConnectionState, Platform, ThreatAlert},
     network::common::{WSMessage, AgentInfo, RuleSet},
 };
 use std::{
@@ -342,6 +342,7 @@ async fn generate_mock_data(state: AppState) {
             pid: (rng.gen_range(0..50000) as u32) + 1000,
             process_name: proc.to_string(),
             protocol,
+            state: ConnectionState::Established,
             src_ip,
             src_port: rng.gen_range(0..=65535) as u16,
             dst_ip: dst_ip.parse().unwrap(),

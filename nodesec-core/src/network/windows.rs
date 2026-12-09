@@ -1,6 +1,6 @@
 //! Windows network monitoring using GetExtendedTcpTable and ETW
 
-use crate::models::{MonitorMode, Platform, ExclusionList};
+use crate::models::{MonitorMode, Platform, ConnectionState, ExclusionList};
 use crate::network::common::{NetworkConnection, NetworkMonitor};
 use anyhow::Result;
 use std::collections::VecDeque;
@@ -51,6 +51,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
             process_name: "unknown".to_string(),
             process_path: None,
             command_line: None,
@@ -80,6 +81,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
             process_name: "unknown".to_string(),
             process_path: None,
             command_line: None,
@@ -105,6 +107,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Udp,
+            state: ConnectionState::Established,
             process_name: "unknown".to_string(),
             process_path: None,
             command_line: None,
@@ -130,6 +133,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Udp,
+            state: ConnectionState::Established,
             process_name: "unknown".to_string(),
             process_path: None,
             command_line: None,
@@ -321,6 +325,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,
@@ -352,6 +357,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,
@@ -379,6 +385,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Udp,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,
@@ -406,6 +413,7 @@ impl WindowsNetworkMonitor {
             src_port,
             dst_port,
             protocol: NetworkProtocol::Udp,
+            state: ConnectionState::Established,
             process_name,
             process_path,
             command_line,

@@ -12,6 +12,24 @@ pub enum NetworkProtocol {
     Other(u8),
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ConnectionState {
+    #[default]
+    Established,
+    Listen,
+    SynSent,
+    SynReceived,
+    FinWait1,
+    FinWait2,
+    TimeWait,
+    Close,
+    CloseWait,
+    LastAck,
+    Closing,
+    Unknown,
+}
+
 impl From<u8> for NetworkProtocol {
     fn from(v: u8) -> Self {
         match v {
@@ -31,6 +49,7 @@ pub struct NetworkConnection {
     pub src_port: u16,
     pub dst_port: u16,
     pub protocol: NetworkProtocol,
+    pub state: ConnectionState,
     pub process_name: String,
     pub process_path: Option<String>,
     pub command_line: Option<String>,

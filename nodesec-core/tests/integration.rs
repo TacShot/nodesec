@@ -1,7 +1,7 @@
 //! Integration tests for nodesec-core network parsers and threat detection
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use nodesec_core::models::{NetworkConnection, NetworkProtocol, Platform};
+use nodesec_core::models::{NetworkConnection, NetworkProtocol, ConnectionState, Platform};
 use nodesec_core::network::linux::LinuxNetworkMonitor;
 use nodesec_core::network::macos::MacOSNetworkMonitor;
 use nodesec_core::threat::ThreatDetector;
@@ -124,6 +124,7 @@ fn test_threat_detector_analyze_suspicious_port() {
         src_port: 54321,
         dst_port: 22, // SSH - suspicious
         protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
         process_name: "ssh".to_string(),
         process_path: Some("/usr/bin/ssh".to_string()),
         command_line: Some("ssh user@host".to_string()),
@@ -149,6 +150,7 @@ fn test_threat_detector_analyze_safe_port() {
         src_port: 54321,
         dst_port: 80, // HTTP - safe
         protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
         process_name: "curl".to_string(),
         process_path: Some("/usr/bin/curl".to_string()),
         command_line: Some("curl http://example.com".to_string()),
@@ -172,6 +174,7 @@ fn test_threat_detector_analyze_data_exfil() {
         src_port: 54321,
         dst_port: 443,
         protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
         process_name: "exfil".to_string(),
         process_path: Some("/tmp/exfil".to_string()),
         command_line: Some("/tmp/exfil --steal".to_string()),
@@ -199,6 +202,7 @@ fn test_threat_detector_ml_anomaly() {
             src_port: 50000 + i as u16,
             dst_port: 80,
             protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
             process_name: "browser".to_string(),
             process_path: Some("/usr/bin/browser".to_string()),
             command_line: Some("browser".to_string()),
@@ -218,6 +222,7 @@ fn test_threat_detector_ml_anomaly() {
         src_port: 50021,
         dst_port: 6666, // Unusual port
         protocol: NetworkProtocol::Tcp,
+            state: ConnectionState::Established,
         process_name: "unknown".to_string(),
         process_path: Some("/tmp/malware".to_string()),
         command_line: Some("/tmp/malware --c2".to_string()),
