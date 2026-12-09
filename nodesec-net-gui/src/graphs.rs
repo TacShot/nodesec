@@ -112,8 +112,8 @@ impl ConnectionGraph {
         let cell_h = height.max(300.0) / ((n as i32 + cols - 1) / cols) as f32;
 
         // Ensure minimum cell size to prevent overlap
-        let min_cell_w = 240.0;
-        let min_cell_h = 110.0;
+        let min_cell_w = 260.0;
+        let min_cell_h = 130.0;
         let cell_w = cell_w.max(min_cell_w);
         let cell_h = cell_h.max(min_cell_h);
 
@@ -359,25 +359,29 @@ impl ConnectionGraph {
             }
         }
 
-        // Draw nodes with clickable rectangles
-        let cell_width = 240.0;
-        let cell_height = 110.0;
+        // Draw nodes with manual hit testing (painter + allocate_rect don't share coords)
+        let cell_width = 300.0;
+        let cell_height = 140.0;
         let mut clicked_node: Option<String> = None;
+
+        // Get mouse position for manual hit testing
+        let mouse_pos = ui.input(|i| i.pointer.hover_pos());
+
         for (_id, node) in &self.nodes {
             let cell_rect = egui::Rect::from_min_size(
                 center + node.pos.to_vec2() * self.zoom - Vec2::new(cell_width / 2.0, cell_height / 2.0),
                 Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
             );
 
-            // Allocate an interactive rect so clicks are captured even though we draw with painter
-            let response = ui.allocate_rect(cell_rect, egui::Sense::click());
-            if response.clicked() {
-                self.selected_node = Some(node.id.clone());
-            }
-
+            // Manual click test: check if mouse is within this cell rect
+            let is_hovered = mouse_pos.map_or(false, |mp| cell_rect.contains(mp));
             let is_selected = self.selected_node.as_deref() == Some(&node.id);
-            let stroke_color = if is_selected { crate::WHITE } else { node.color };
-            let stroke_width = if is_selected { 3.0 } else { 2.0 };
+            let stroke_color = if is_selected || is_hovered {
+                crate::WHITE
+            } else {
+                node.color
+            };
+            let stroke_width = if is_selected || is_hovered { 3.0 } else { 2.0 };
 
             ui.painter().rect_filled(cell_rect, 8.0, Color32::from_rgb(25, 25, 35));
             ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(stroke_width, stroke_color));
@@ -385,16 +389,16 @@ impl ConnectionGraph {
             let cx = cell_rect.center().x;
             let cy = cell_rect.center().y;
 
-            let label = if node.label.len() > 22 {
-                format!("{}...", &node.label[..19])
+            let label = if node.label.len() > 26 {
+                format!("{}...", &node.label[..23])
             } else {
                 node.label.clone()
             };
             ui.painter().text(
-                Pos2::new(cx, cy - 14.0),
+                Pos2::new(cx, cy - 16.0),
                 Align2::CENTER_CENTER,
                 &label,
-                FontId::new(11.0, FontFamily::Proportional),
+                FontId::new(13.0, FontFamily::Proportional),
                 crate::WHITE,
             );
 
@@ -407,25 +411,32 @@ impl ConnectionGraph {
                 Pos2::new(cx, cy + 2.0),
                 Align2::CENTER_CENTER,
                 &type_text,
-                FontId::new(9.0, FontFamily::Proportional),
+                FontId::new(11.0, FontFamily::Proportional),
                 crate::GRAY,
             );
 
             ui.painter().text(
-                Pos2::new(cx, cy + 14.0),
+                Pos2::new(cx, cy + 18.0),
                 Align2::CENTER_CENTER,
                 &format!("{} conns", node.connections),
-                FontId::new(9.0, FontFamily::Proportional),
+                FontId::new(10.0, FontFamily::Proportional),
                 Color32::ORANGE,
             );
 
             ui.painter().text(
-                Pos2::new(cx, cy + 26.0),
+                Pos2::new(cx, cy + 30.0),
                 Align2::CENTER_CENTER,
                 &format!("Threat: {}", node.threat_score),
-                FontId::new(9.0, FontFamily::Proportional),
+                FontId::new(10.0, FontFamily::Proportional),
                 node.color,
             );
+
+            // Manual click detection
+            if is_hovered {
+                if ui.input(|i| i.pointer.any_click()) {
+                    self.selected_node = Some(node.id.clone());
+                }
+            }
         }
     }
 }
