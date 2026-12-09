@@ -902,10 +902,10 @@ impl super::App {
             return;
         }
 
-        // Only recompute layout when the node set actually changes (not connection count).
+        // Only recompute layout when layout not done yet or node set actually changed.
         // Network connections change constantly — comparing count would reset layout every frame.
         let rect = ui.available_rect_before_wrap();
-        if self.graph.node_set_changed() {
+        if !self.graph.layout_done || self.graph.node_set_changed() {
             self.graph.update_data(&connections);
             self.graph.compute_layout(rect.width(), rect.height());
         }
