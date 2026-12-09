@@ -148,11 +148,11 @@ impl ConnectionGraph {
         }
 
         const K: f32 = 150.0; // optimal distance
-        const REPULSION: f32 = 120000.0;
-        const ATTRACTION: f32 = 0.4;
+        const REPULSION: f32 = 150000.0;
+        const ATTRACTION: f32 = 0.5;
         const DAMPING: f32 = 0.85;
-        const MAX_VEL: f32 = 50.0;
-        const MIN_DIST: f32 = 280.0; // Minimum distance between nodes (prevents overlap)
+        const MAX_VEL: f32 = 60.0;
+        const MIN_DIST: f32 = 320.0; // Box width (300) + 20px gap — prevents overlap entirely
 
         let half_w = width / 2.0;
         let half_h = height / 2.0;
@@ -466,8 +466,8 @@ impl ConnectionGraph {
             return;
         }
         self.layout_sorted(width, height);
-        self.layout_force_directed(width, height, 30);
-        self.resolve_collisions(width, height, 10);
+        self.layout_force_directed(width, height, 100);
+        self.resolve_collisions(width, height, 15);
         self.layout_done = true;
         self.node_set_hash = self.compute_node_set_hash();
     }
@@ -628,8 +628,12 @@ impl ConnectionGraph {
 
         // Draw nodes with manual hit testing
         for (_id, node) in &self.nodes {
-            let cell_rect = egui::Rect::from_min_size(
-                center + node.pos.to_vec2() * self.zoom - Vec2::new(cell_width / 2.0, cell_height / 2.0),
+            // Use from_center_size so the rect is centered exactly at the node position
+            // at any zoom level. Using from_min_size with unscaled half-dimensions
+            // causes an offset that grows as zoom deviates from 1.0, making boxes
+            // appear shifted relative to where lines clip to their borders.
+            let cell_rect = egui::Rect::from_center_size(
+                center + node.pos.to_vec2() * self.zoom,
                 Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
             );
 
@@ -768,8 +772,12 @@ impl ConnectionGraph {
 
         // Draw nodes with manual hit testing
         for (_id, node) in &self.nodes {
-            let cell_rect = egui::Rect::from_min_size(
-                center + node.pos.to_vec2() * self.zoom - Vec2::new(cell_width / 2.0, cell_height / 2.0),
+            // Use from_center_size so the rect is centered exactly at the node position
+            // at any zoom level. Using from_min_size with unscaled half-dimensions
+            // causes an offset that grows as zoom deviates from 1.0, making boxes
+            // appear shifted relative to where lines clip to their borders.
+            let cell_rect = egui::Rect::from_center_size(
+                center + node.pos.to_vec2() * self.zoom,
                 Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
             );
 
