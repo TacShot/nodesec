@@ -17,10 +17,13 @@ use ratatui::{
 use std::io::{stdout, Stdout, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use std::net::{IpAddr, ToSocketAddrs};
 use tokio::sync::{mpsc, Mutex};
+use tokio::task;
 use nodesec_core::{
     models::{NetworkConnection, NetworkProtocol, ConnectionState, Platform},
     network::{linux::LinuxNetworkMonitor, macos::MacOSNetworkMonitor, windows::WindowsNetworkMonitor, common::NetworkMonitor},
+    threat::ThreatDetector,
 };
 
 const ORANGE: Color = Color::Rgb(249, 115, 22);
@@ -325,6 +328,7 @@ struct App {
     terminated_pids: std::collections::HashSet<u32>,
     sort_by: SortBy,
     sort_ascending: bool,
+    threat_detector: Arc<Mutex<ThreatDetector>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -336,10 +340,11 @@ enum SortBy {
 }
 
 impl App {
-    fn new(rx: mpsc::Receiver<NetworkConnection>, platform: Platform) -> Self {
+    async fn new(rx: mpsc::Receiver<NetworkConnection>, platform: Platform) -> Self {
         let connections_arc = Arc::new(Mutex::new(Vec::new()));
         let alerts_arc = Arc::new(Mutex::new(Vec::new()));
         let stats_arc = Arc::new(Mutex::new(ConnectionStats::default()));
+        let threat_detector = Arc::new(Mutex::new(ThreatDetector::new()));
         Self {
             selected_tab: Tab::Dashboard,
             connections_arc: connections_arc.clone(),
@@ -370,6 +375,7 @@ impl App {
             terminated_pids: std::collections::HashSet::new(),
             sort_by: SortBy::Threat,
             sort_ascending: false,
+            threat_detector,
         }
     }
 
@@ -399,7 +405,16 @@ impl App {
                     });
                     if alerts.len() > 100 { alerts.truncate(100); }
                 } else {
-                    self.add_connection(conn).await;
+                    let threat_score = {
+                        let mut detector = self.threat_detector.lock().await;
+                        detector.analyze(&conn)
+                    };
+                    let analyzed_conn = NetworkConnection {
+                        threat_score,
+                        is_suspicious: threat_score >= 50,
+                        ..conn
+                    };
+                    self.add_connection(analyzed_conn).await;
                 }
             }
             if event::poll(Duration::from_millis(50))? {
@@ -692,6 +707,24 @@ impl App {
             .block(Block::default().borders(Borders::ALL).title("DETAILS").border_style(Style::default().fg(ORANGE)))
             .wrap(ratatui::widgets::Wrap { trim: true });
         frame.render_widget(paragraph, area);
+    }
+
+    async fn reverse_dns_lookup(&self, ip: IpAddr) -> Option<String> {
+        if let Some(cached) = self.reverse_dns_cache.get(&ip) {
+            return cached.clone();
+        }
+        let ip_str = ip.to_string();
+        let result = task::spawn_blocking(move || {
+            let ip = ip_str.parse::<IpAddr>().ok()?;
+            let addrs = (ip, 0).to_socket_addrs().ok()?;
+            let mut iter = addrs;
+            let addr = iter.next()?;
+            Some(addr.to_string())
+        }).await.ok().flatten();
+        
+        // Note: We can't mutate self.reverse_dns_cache here since self is immutable
+        // In a real implementation, we'd use a shared cache with interior mutability
+        result
     }
 
     async fn handle_key(&mut self, key: KeyCode) -> Result<bool> {
@@ -1933,10 +1966,14 @@ impl App {
         let footer = Paragraph::new(
             Line::from(vec![
                 Span::styled("Tab/Shift+Tab: Switch tabs  ", Style::default().fg(GRAY)),
-                Span::styled("↑/↓: Scroll  ", Style::default().fg(GRAY)),
-                Span::styled("Space: Toggle details  ", Style::default().fg(GRAY)),
                 Span::styled("1-0: Jump to tab  ", Style::default().fg(GRAY)),
-                Span::styled("q: Quit", Style::default().fg(GRAY)),
+                Span::styled("↑/↓/PgUp/PgDn: Scroll  ", Style::default().fg(GRAY)),
+                Span::styled("Space: Toggle details  ", Style::default().fg(GRAY)),
+                Span::styled("n/t/c/p: Sort Name/Threat/Conns/PID  ", Style::default().fg(GRAY)),
+                Span::styled("s: Toggle sort  ", Style::default().fg(GRAY)),
+                Span::styled("d: Terminate  b: Block IP  p: Block Port  a: Allow Port  ", Style::default().fg(GRAY)),
+                Span::styled("i: Ignore Rule  c: Copy PID  ", Style::default().fg(GRAY)),
+                Span::styled("r: Recenter Graph  q: Quit", Style::default().fg(GRAY)),
             ])
         )
         .alignment(Alignment::Center)
@@ -2007,7 +2044,7 @@ pub async fn run_net_tui(_interface: Option<String>, interval: u64) -> Result<()
             }
         }
     });
-    let mut app = App::new(rx, platform);
+    let mut app = App::new(rx, platform).await;
     let result = app.run(&mut terminal).await;
     {
         let mut m = monitor.lock().await;
