@@ -388,6 +388,28 @@ Limited to 7 colors for consistent visual style:
 - **Red** (#FF0000) - Failed checks, critical threats
 - **Orange** (#FFA500) - Accent, headers, active selection
 
+## Documentation
+
+Comprehensive documentation is maintained under `docs/`:
+
+| Document | Contents |
+|----------|----------|
+| docs/index.md | Documentation index, project layout, verification status |
+| docs/architecture.md | System architecture, module reference, data flows, design principles |
+| docs/modules.md | nodesec-core module reference and public API surface |
+| docs/user-guide.md | Installation, quick start, CLI/TUI/GUI usage, report formats |
+| docs/interfaces.md | GUI and TUI tab reference, controls, color coding |
+| docs/security-model.md | Security checks, threat detection, compliance mapping, trust boundaries |
+| docs/development.md | Build, test, lint, fuzz targets, contributor guidelines |
+
+A research paper describing the platform is available as `docs/nodesec_research_paper.tex` (LaTeX), with Introduction, Literature Review, Technical Design, Methodology, Testing and Validation, Performance and Results, Conclusion with Future Plans, and References sections. A companion Word report is saved at `/Users/tac/Documents/nodesec-docs/nodesec_report.docx`.
+
+## Verification Status
+
+- `cargo test -p nodesec-core`: **29 passed, 0 failed** (14 unit tests, 15 integration tests) — verified on macOS 26.7.3, rustc 1.100.1, cargo 1.100.1.
+- `cargo check --workspace`: **passed** — all workspace crates compile.
+- Not verified: full `cargo test --workspace` on CLI/TUI/GUI/installer crates at authoring time; Linux and Windows runtime behavior; live NIST NVD API queries; end-to-end GUI/TUI runtime behavior; client-server mode with multiple agents; installer flows; measured performance and resource figures; detection accuracy (false-positive/false-negative rates). Performance and binary-size figures quoted in this README are not verified by measurement.
+
 ## License
 
 **nodesec - Proprietary License**
