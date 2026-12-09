@@ -1,9 +1,8 @@
-//! Graph tab - Connection graph visualization with inter-process communication
+//! Graph tab - Connection graph visualization with force-directed layout
 //!
-//! Shows processes as cells and connections as lines. Edges between processes
-//! indicate inter-process communication (one process connecting to another's
-//! listening port). Edge color reflects threat score.
-
+//! Shows processes and hosts as nodes in 2D space with edges between them.
+//! Edges between processes indicate inter-process communication.
+//! Node color reflects threat score; edge color reflects connection threat score.
 use egui::{Color32, Pos2, RichText, Stroke, Vec2, Align2, FontId, FontFamily};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -13,7 +12,7 @@ use nodesec_core::models::{ConnectionState, NetworkConnection};
 
 use crate::App;
 
-/// Connection graph node for inter-process communication visualization
+/// Connection graph node with position for force-directed layout
 #[derive(Debug, Clone)]
 pub struct GraphNode {
     pub id: String,
@@ -27,6 +26,8 @@ pub struct GraphNode {
     pub is_process: bool,
     pub remote_ip: Option<String>,
     pub remote_port: Option<u16>,
+    pub pos: Pos2,
+    pub vel: Vec2,
 }
 
 /// Connection graph edge between two nodes
@@ -38,11 +39,12 @@ pub struct GraphEdge {
     pub thickness: f32,
 }
 
-/// Connection graph with force-directed layout
+/// Connection graph with force-directed (spring-electrical) layout
 pub struct ConnectionGraph {
     pub nodes: HashMap<String, GraphNode>,
     pub edges: Vec<GraphEdge>,
     pub selected_node: Option<String>,
+    pub iteration: usize,
 }
 
 impl ConnectionGraph {
@@ -51,16 +53,107 @@ impl ConnectionGraph {
             nodes: HashMap::new(),
             edges: Vec::new(),
             selected_node: None,
+            iteration: 0,
         }
     }
 
-    /// Update the graph from a list of connection items.
-    /// Builds process nodes and host nodes, plus edges between them.
-    /// Also creates inter-process edges when a process connects to another's
-    /// listening port.
+    pub fn get_selected(&self) -> Option<&GraphNode> {
+        self.selected_node.as_ref().and_then(|id| self.nodes.get(id))
+    }
+
+    /// Run one step of force-directed layout simulation
+    fn layout_step(&mut self, width: f32, height: f32) {
+        let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
+        let n = node_ids.len();
+        if n == 0 {
+            return;
+        }
+
+        const K: f32 = 120.0;
+        const REPULSION: f32 = 40000.0;
+        const ATTRACTION: f32 = 0.08;
+        const DAMPING: f32 = 0.85;
+        const MAX_VEL: f32 = 50.0;
+
+        // Initialize positions on first iteration
+        if self.iteration == 0 {
+            let cols = (n as f32).sqrt().ceil() as i32;
+            let cell_w = width.max(400.0) / cols as f32;
+            let cell_h = height.max(300.0) / ((n as i32 + cols - 1) / cols) as f32;
+            for (i, id) in node_ids.iter().enumerate() {
+                let row = i / cols as usize;
+                let col = i % cols as usize;
+                let x = 50.0 + col as f32 * cell_w;
+                let y = 50.0 + row as f32 * cell_h;
+                if let Some(node) = self.nodes.get_mut(id) {
+                    node.pos = Pos2::new(x, y);
+                    node.vel = Vec2::ZERO;
+                }
+            }
+        }
+
+        // Repulsion: all pairs repel
+        let mut forces: HashMap<String, Vec2> = HashMap::new();
+        for id in &node_ids {
+            forces.insert(id.clone(), Vec2::ZERO);
+        }
+
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let id_i = &node_ids[i];
+                let id_j = &node_ids[j];
+                let pos_i = self.nodes[id_i].pos;
+                let pos_j = self.nodes[id_j].pos;
+                let diff = pos_i - pos_j;
+                let dist2 = diff.length_sq().max(1.0);
+                let dist = dist2.sqrt();
+                let force = REPULSION / dist2;
+                let direction = diff / dist;
+                let f = direction * force;
+                *forces.get_mut(id_i).unwrap() += f;
+                *forces.get_mut(id_j).unwrap() -= f;
+            }
+        }
+
+        // Attraction: connected nodes attract
+        for edge in &self.edges {
+            if let (Some(n_i), Some(n_j)) = (self.nodes.get(&edge.from), self.nodes.get(&edge.to)) {
+                let diff = n_j.pos - n_i.pos;
+                let dist2 = diff.length_sq().max(1.0);
+                let dist = dist2.sqrt();
+                let force = ATTRACTION * dist2 / K;
+                let direction = diff / dist;
+                let f = direction * force;
+                *forces.get_mut(&edge.from).unwrap() += f;
+                *forces.get_mut(&edge.to).unwrap() -= f;
+            }
+        }
+
+        // Apply forces with damping and bounds
+        let half_w = width / 2.0;
+        let half_h = height / 2.0;
+        for id in &node_ids {
+            if let Some(node) = self.nodes.get_mut(id) {
+                let force = forces[id];
+                node.vel = (node.vel + force) * DAMPING;
+                if node.vel.length() > MAX_VEL {
+                    node.vel = node.vel.normalized() * MAX_VEL;
+                }
+                node.pos += node.vel;
+                node.pos.x = node.pos.x.clamp(-half_w + 50.0, half_w - 50.0);
+                node.pos.y = node.pos.y.clamp(-half_h + 50.0, half_h - 50.0);
+            }
+        }
+
+        self.iteration += 1;
+    }
+
+    /// Update the graph from a list of connection items
     pub fn update(&mut self, connections: &[crate::state::ConnectionItem]) {
         self.nodes.clear();
         self.edges.clear();
+        self.selected_node = None;
+        self.iteration = 0;
 
         // Build listener map: (local_ip, local_port) → process node id (from LISTEN connections)
         let mut listener_map: HashMap<(IpAddr, u16), String> = HashMap::new();
@@ -110,6 +203,8 @@ impl ConnectionGraph {
                     is_process: true,
                     remote_ip: None,
                     remote_port: None,
+                    pos: Pos2::ZERO,
+                    vel: Vec2::ZERO,
                 },
             );
         }
@@ -148,6 +243,8 @@ impl ConnectionGraph {
                     is_process: false,
                     remote_ip: Some(ip.to_string()),
                     remote_port: Some(*port),
+                    pos: Pos2::ZERO,
+                    vel: Vec2::ZERO,
                 },
             );
 
@@ -172,8 +269,6 @@ impl ConnectionGraph {
         }
 
         // Create inter-process communication edges
-        // When a process connects to a local address:port that another process listens on,
-        // draw a direct edge between the two process nodes (colored by threat score)
         for item in connections {
             let conn = &item.connection;
             if conn.state != ConnectionState::Established {
@@ -185,7 +280,7 @@ impl ConnectionGraph {
             if let Some(listener_proc_id) = listener_map.get(&(conn.dst_ip, conn.dst_port)) {
                 let from_proc_id = format!("proc_{}", conn.pid);
                 if from_proc_id == *listener_proc_id {
-                    continue; // No self-loops
+                    continue;
                 }
                 if self.nodes.contains_key(listener_proc_id) && self.nodes.contains_key(&from_proc_id) {
                     let edge_color = if conn.threat_score >= 75 { Color32::RED }
@@ -203,23 +298,112 @@ impl ConnectionGraph {
         }
     }
 
-    pub fn render(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
-        // Minimal render stub - actual rendering done in App::render_graph
-        let _ = rect;
-    }
+    pub fn render(&mut self, ui: &mut egui::Ui) {
+        let available = ui.available_rect_before_wrap();
+        let center = available.center();
 
-    pub fn get_selected(&self) -> Option<&GraphNode> {
-        self.selected_node.as_ref().and_then(|id| self.nodes.get(id))
+        // Draw edges first (behind nodes)
+        for edge in &self.edges {
+            let from_node = self.nodes.get(&edge.from);
+            let to_node = self.nodes.get(&edge.to);
+            if let (Some(f), Some(t)) = (from_node, to_node) {
+                let f_pos = center + f.pos.to_vec2();
+                let t_pos = center + t.pos.to_vec2();
+                ui.painter().line_segment(
+                    [f_pos, t_pos],
+                    Stroke::new(edge.thickness, edge.color),
+                );
+                // Draw arrowhead at target
+                let dir = (t_pos - f_pos).normalized();
+                let arrow_len = 12.0;
+                let arrow_pos = t_pos - dir * arrow_len;
+                let perp = Vec2::new(-dir.y, dir.x);
+                let arrow1 = arrow_pos + perp * 4.0;
+                let arrow2 = arrow_pos - perp * 4.0;
+                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5, edge.color));
+                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5, edge.color));
+            }
+        }
+
+        // Draw nodes
+        let cell_width = 160.0;
+        let cell_height = 70.0;
+        for (_id, node) in &self.nodes {
+            let cell_rect = egui::Rect::from_min_size(
+                center + node.pos.to_vec2() - Vec2::new(cell_width / 2.0, cell_height / 2.0),
+                Vec2::new(cell_width, cell_height),
+            );
+
+            let is_selected = self.selected_node.as_deref() == Some(&node.id);
+            let stroke_color = if is_selected { crate::WHITE } else { node.color };
+
+            ui.painter().rect_filled(cell_rect, 6.0, Color32::from_rgb(30, 30, 35));
+            ui.painter().rect_stroke(cell_rect, 6.0, Stroke::new(2.0, stroke_color));
+
+            let cx = cell_rect.center().x;
+            let cy = cell_rect.center().y;
+
+            let label = if node.label.len() > 20 {
+                format!("{}...", &node.label[..17])
+            } else {
+                node.label.clone()
+            };
+            ui.painter().text(
+                Pos2::new(cx, cy - 12.0),
+                Align2::CENTER_CENTER,
+                &label,
+                FontId::new(11.0, FontFamily::Proportional),
+                crate::WHITE,
+            );
+
+            let type_text = if let Some(pid) = node.pid {
+                format!("PID: {} • {}", pid, if node.is_process { "Process" } else { "Host" })
+            } else {
+                "Host".to_string()
+            };
+            ui.painter().text(
+                Pos2::new(cx, cy + 2.0),
+                Align2::CENTER_CENTER,
+                &type_text,
+                FontId::new(9.0, FontFamily::Proportional),
+                crate::GRAY,
+            );
+
+            ui.painter().text(
+                Pos2::new(cx, cy + 14.0),
+                Align2::CENTER_CENTER,
+                &format!("{} conns", node.connections),
+                FontId::new(9.0, FontFamily::Proportional),
+                Color32::ORANGE,
+            );
+
+            ui.painter().text(
+                Pos2::new(cx, cy + 24.0),
+                Align2::CENTER_CENTER,
+                &format!("Threat: {}", node.threat_score),
+                FontId::new(9.0, FontFamily::Proportional),
+                node.color,
+            );
+
+            let response = ui.interact(
+                cell_rect,
+                ui.id().with(format!("graph_node_{}", node.id)),
+                egui::Sense::click(),
+            );
+            if response.clicked() {
+                self.selected_node = Some(node.id.clone());
+            }
+        }
     }
 }
 
-impl App {
+impl super::App {
     pub fn render_graph(&mut self, ui: &mut egui::Ui) {
         ui.heading(RichText::new("Connection Graph").color(crate::ORANGE).strong());
         ui.separator();
         ui.add_space(4.0);
 
-        ui.label(RichText::new("Cells = processes/hosts • Lines = connections • Edge color = threat score • Inter-process edges = direct process communication").color(crate::GRAY).size(11.0));
+        ui.label(RichText::new("Nodes = processes/hosts • Edges = connections • Edge color = threat score • Click node for details").color(crate::GRAY).size(11.0));
         ui.separator();
 
         let terminated = self.monitor_state.terminated_pids.lock().unwrap().clone();
@@ -240,138 +424,12 @@ impl App {
             return;
         }
 
-        // Update the graph
-        self.graph.update(&connections);
-
-        // Render using egui painter
-        let available = ui.available_rect_before_wrap();
-        let cell_width = 200.0;
-        let cell_height = 90.0;
-        let cell_spacing = 20.0;
-        let num_nodes = self.graph.nodes.len();
-        let total_width = num_nodes as f32 * (cell_width + cell_spacing);
-        let start_x = available.min.x;
-        let center_y = available.top() + cell_height / 2.0;
-
-        // Handle pan input
-        let mut offset = self.graph_offset;
-        if ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
-            let drag_delta = ui.input(|i| i.pointer.delta());
-            if drag_delta.length_sq() > 0.0 {
-                offset += drag_delta;
-                self.graph_offset = offset;
-            }
+        // Run layout steps for smooth convergence
+        let rect = ui.available_rect_before_wrap();
+        for _ in 0..5 {
+            self.graph.layout_step(rect.width(), rect.height());
         }
 
-        // Draw edges first (so they appear behind cells)
-        let node_list: Vec<(&String, &GraphNode)> = self.graph.nodes.iter().collect();
-        for edge in &self.graph.edges {
-            let from_node = self.graph.nodes.get(&edge.from);
-            let to_node = self.graph.nodes.get(&edge.to);
-            if let (Some(f), Some(t)) = (from_node, to_node) {
-                let f_idx = node_list.iter().position(|(id, _)| **id == edge.from).unwrap_or(0);
-                let t_idx = node_list.iter().position(|(id, _)| **id == edge.to).unwrap_or(0);
-                let f_pos = Pos2::new(
-                    start_x + f_idx as f32 * (cell_width + cell_spacing) + cell_width / 2.0 + offset.x,
-                    center_y + offset.y,
-                );
-                let t_pos = Pos2::new(
-                    start_x + t_idx as f32 * (cell_width + cell_spacing) + cell_width / 2.0 + offset.x,
-                    center_y + offset.y,
-                );
-                ui.painter().line_segment(
-                    [f_pos, t_pos],
-                    Stroke::new(edge.thickness, edge.color),
-                );
-            }
-        }
-
-        // Draw nodes
-        let mut x = cell_spacing;
-        let x_offset = available.min.x + offset.x;
-        for (i, (node_id, node)) in node_list.iter().enumerate() {
-            let cell_rect = egui::Rect::from_min_size(
-                Pos2::new(x_offset + x, center_y - cell_height / 2.0),
-                Vec2::new(cell_width, cell_height),
-            );
-
-            // Draw connecting line from previous cell to this cell
-            if i > 0 {
-                let prev_right = Pos2::new(x_offset + x - cell_spacing / 2.0, center_y);
-                let this_left = Pos2::new(x_offset + x, center_y);
-                ui.painter().line_segment(
-                    [prev_right, this_left],
-                    Stroke::new(2.0, Color32::from_rgb(100, 100, 100)),
-                );
-            }
-
-            // Cell frame
-            let is_selected = self.details_selected_node.as_deref() == Some(node_id.as_str());
-            let stroke_color = if is_selected { crate::WHITE } else { node.color };
-
-            ui.painter().rect_filled(cell_rect, 8.0, Color32::from_rgb(40, 40, 40));
-            ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(2.0, stroke_color));
-
-            // Node text
-            let cx = x_offset + x + cell_width / 2.0;
-            let cy = center_y;
-
-            // Name
-            ui.painter().text(
-                Pos2::new(cx, cy - 15.0),
-                Align2::CENTER_CENTER,
-                &node.label,
-                FontId::new(12.0, FontFamily::Proportional),
-                crate::WHITE,
-            );
-
-            // Type / PID
-            let type_text = if let Some(pid) = node.pid {
-                format!("PID: {} • {}", pid, if node.is_process { "Process" } else { "Host" })
-            } else {
-                "Host".to_string()
-            };
-            ui.painter().text(
-                Pos2::new(cx, cy + 5.0),
-                Align2::CENTER_CENTER,
-                &type_text,
-                FontId::new(10.0, FontFamily::Proportional),
-                crate::GRAY,
-            );
-
-            // Connections count
-            ui.painter().text(
-                Pos2::new(cx, cy + 20.0),
-                Align2::CENTER_CENTER,
-                &format!("{} conns", node.connections),
-                FontId::new(10.0, FontFamily::Proportional),
-                Color32::ORANGE,
-            );
-
-            // Threat score
-            ui.painter().text(
-                Pos2::new(cx, cy + 35.0),
-                Align2::CENTER_CENTER,
-                &format!("Threat: {}", node.threat_score),
-                FontId::new(10.0, FontFamily::Proportional),
-                node.color,
-            );
-
-            // Clickable cell
-            let response = ui.interact(
-                cell_rect,
-                ui.id().with(format!("graph_node_{}", node_id)),
-                egui::Sense::click(),
-            );
-            if response.clicked() {
-                self.details_selected_node = Some(node_id.to_string());
-                self.details_selected_tab = crate::Tab::Graph;
-            }
-
-            x += cell_width + cell_spacing;
-        }
-
-        // Set minimum scrollable size
-        ui.set_min_size(egui::vec2(total_width + cell_spacing * 2.0, cell_height + 40.0));
+        self.graph.render(ui);
     }
 }

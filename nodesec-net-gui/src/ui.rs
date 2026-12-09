@@ -1514,7 +1514,7 @@ pub fn render_connection_graph(ui: &mut egui::Ui, graph: &mut crate::graphs::Con
     drop(connections);
 
     let rect = ui.available_rect_before_wrap();
-    graph.render(ui, rect);
+    graph.render(ui);
 
     // Selected node detail (top-to-bottom per-tab details pane)
     if let Some(node) = graph.get_selected() {
