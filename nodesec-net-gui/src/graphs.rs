@@ -850,6 +850,13 @@ impl super::App {
                 self.graph.render_with_scroll(ui, graph_rect);
             });
 
+        // Sync graph node selection to right-side DETAILS pane
+        if let Some(ref node_id) = self.graph.selected_node {
+            self.details_selected_node = Some(node_id.clone());
+        } else {
+            self.details_selected_node = None;
+        }
+
         // IPC path details pane - always below controls, never overlapped by graph
         if let Some((label, path)) = self.graph.get_ipc_path() {
             ui.separator();
