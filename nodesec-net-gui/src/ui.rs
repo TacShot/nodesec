@@ -514,7 +514,13 @@ pub fn render_alerts(ui: &mut egui::Ui, monitor_state: &crate::state::MonitorSta
             });
             return None;
         }
-        alerts.clone()
+        let mut alerts_data: Vec<crate::state::AlertEntry> = alerts.clone();
+        // Multi-factor sort: threat score desc, then timestamp desc (newest first)
+        alerts_data.sort_by(|a, b| {
+            b.threat_score.cmp(&a.threat_score)
+                .then_with(|| b.timestamp.cmp(&a.timestamp))
+        });
+        alerts_data
     };
 
     let mut to_dismiss: Vec<usize> = Vec::new();
@@ -927,7 +933,11 @@ pub fn render_settings(
                     ui.add_space(4.0);
 
                     let mut suggestions: Vec<_> = suspicious_procs.into_iter().collect();
-                    suggestions.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
+                    // Multi-factor sort: threat score desc, then connection count desc
+                    suggestions.sort_by(|a, b| {
+                        b.1 .1.cmp(&a.1 .1)  // threat score descending
+                            .then_with(|| b.1 .2.cmp(&a.1 .2))  // connection count descending
+                    });
 
                     // Deduplicate by process_name + pid
                     let mut seen: std::collections::HashSet<(String, u32)> = std::collections::HashSet::new();

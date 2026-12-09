@@ -1111,20 +1111,35 @@ impl App {
             }
             SortField::ThreatScore => {
                 if self.app_sort_dir == SortDir::Asc {
-                    apps.sort_by(|a, b| a.2.cmp(&b.2));
+                    apps.sort_by(|a, b| {
+                        a.2.cmp(&b.2)  // threat score ascending
+                            .then_with(|| a.1.len().cmp(&b.1.len()))  // then connections ascending
+                    });
                 } else {
-                    apps.sort_by(|a, b| b.2.cmp(&a.2));
+                    apps.sort_by(|a, b| {
+                        b.2.cmp(&a.2)  // threat score descending
+                            .then_with(|| b.1.len().cmp(&a.1.len()))  // then connections descending
+                    });
                 }
             }
             SortField::Connections => {
                 if self.app_sort_dir == SortDir::Asc {
-                    apps.sort_by(|a, b| a.1.len().cmp(&b.1.len()));
+                    apps.sort_by(|a, b| {
+                        a.1.len().cmp(&b.1.len())  // connections ascending
+                            .then_with(|| a.2.cmp(&b.2))  // then threat score ascending
+                    });
                 } else {
-                    apps.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+                    apps.sort_by(|a, b| {
+                        b.1.len().cmp(&a.1.len())  // connections descending
+                            .then_with(|| b.2.cmp(&a.2))  // then threat score descending
+                    });
                 }
             }
             _ => {
-                apps.sort_by(|a, b| b.2.cmp(&a.2));
+                apps.sort_by(|a, b| {
+                    b.2.cmp(&a.2)  // threat score descending
+                        .then_with(|| b.1.len().cmp(&a.1.len()))  // then connections descending
+                });
             }
         }
 
