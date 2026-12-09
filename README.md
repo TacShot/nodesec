@@ -25,7 +25,7 @@ Cross-platform system and network security platform combining system security au
   - macOS: libproc + NetworkExtension framework
   - Windows: GetExtendedTcpTable + ETW (Event Tracing for Windows)
 - **Advanced Threat Detection**: Rule-based analysis of network connections for suspicious patterns
-- **Connection Visualization**: Cell-based graph with PaintCallback rendering, pan/zoom/click
+- **Connection Visualization**: Deterministic sorted grid with collision-free placement (cells ≥ 400×220px, boxes 300×150px → 100px horizontal / 70px vertical gaps), pan/zoom/click, curved Bézier "rope" edges clipped to box borders
 - **Process Details**: Deep dive into process information and connection history
 - **Unusual Destinations**: Flags connections to rare or unknown IPs
 - **High Frequency Monitoring**: Detects connection bursts and port scanning
@@ -34,10 +34,10 @@ Cross-platform system and network security platform combining system security au
 - **Process Anomalies**: Detects hidden executables and suspicious processes
 - **Geographic Analysis**: Identifies connections from unusual geographic regions (GeoIP)
 - **Threat-Based Coloring**: Blue (safe) → Yellow (warning) → Red (suspicious) → Purple (critical)
-- **Real-time Updates**: Live streaming of new connections via WebSocket
+- **Real-time Updates**: Live streaming of new connections
 - **Process Selection**: Click nodes for detailed analysis
 - **Connection Highlighting**: Visual pathways for threat chains
-- **Process Control**: Kill suspicious processes from GUI
+- **Process Control**: Kill suspicious processes from GUI/TUI
 
 ### Parent-Child Mode (SIEM-like)
 - **Centralized Server**: Aggregates data from multiple client nodes
@@ -71,8 +71,8 @@ flowchart TD
     C1 --> C2["Start NetworkMonitor\n/proc, netstat, ETW"]
     C2 --> C3["Scan Connections\nEvery 2s interval"]
     C3 --> C4["ThreatDetector Analysis\nRules + ML Scoring"]
-    C4 --> C5["Real-time TUI/GUI\nLive Connections Table"]
-    C5 --> C6["User Action\nPause/Filter/Export"]
+    C4 --> C5[\"Real-time TUI/GUI\nLive Connections Table\"]
+    C5 --> C6[\"User Action\nPause/Filter/Export\"]
 
     D --> D1["Start axum WebSocket\n0.0.0.0:8080"]
     D1 --> D2["Accept Agent Connections"]
@@ -95,7 +95,7 @@ flowchart TD
     F7 -->|No| F9{"--collect-logs?"}
     F8 --> F9
     F9 -->|Yes| F10["Collect System Logs\njournalctl/EventLog"]
-    F9 -->|No| F11{"--scan-ad?"}
+    F9 --> F11{"--scan-ad?"}
     F10 --> F11
     F11 -->|Yes| F12["AD Security Scan\nLDAP/SMB/SSSD"]
     F11 -->|No| F13{"--generate-remediation?"}
@@ -109,7 +109,7 @@ flowchart TD
     G1 --> G2["Format: Text/JSON/CSV"]
 
     %% Installer Flow
-    H["curl install.sh | bash"] --> H1["Detect Platform\n+ Package Manager"]
+    H["curl install.sh \| bash"] --> H1["Detect Platform\n+ Package Manager"]
     H1 --> H2["Download Binary\nor Build from Source"]
     H2 --> H3["Install to ~/.local/bin\nor /usr/local/bin"]
     H3 --> H4["Add to PATH\n+ Create Shortcuts"]
@@ -254,13 +254,15 @@ nodesec/
 - **Output Formats**: Human-readable text, JSON (machine), CSV (spreadsheet)
 
 ### Interfaces
+
 | Interface | Launch | Best For |
 |-----------|--------|----------|
 | CLI | `nodesec net` / `nodesec audit` | Automation, CI/CD, scripting |
-| TUI | `nodesec-net-tui` | Interactive exploration, servers |
-| GUI | `nodesec-gui` | Visual analysis, desktop users |
+| TUI | `nodesec net live --tui` / `nodesec-net-tui` | Interactive exploration, servers |
+| GUI | `nodesec net live --gui` / `nodesec-gui` | Visual analysis, desktop users |
 
 ### Installer Options
+
 | Flag | Description |
 |------|-------------|
 | `--from-source` | Build from source instead of downloading pre-built binary |
@@ -276,6 +278,7 @@ nodesec/
 ## Requirements
 
 ### Runtime
+
 | Platform | Minimum Version | Dependencies |
 |----------|----------------|--------------|
 | Linux | glibc 2.31+ | glibc, libgcc, libstdc++ |
@@ -283,6 +286,7 @@ nodesec/
 | Windows | Windows 10 1909+ | Universal CRT |
 
 ### Build (from source)
+
 | Tool | Minimum Version |
 |------|----------------|
 | Rust | 1.75+ (MSRV) |
@@ -290,6 +294,7 @@ nodesec/
 | Git | Any recent version |
 
 ### Build Dependencies (Linux)
+
 ```bash
 # Ubuntu/Debian
 apt install -y pkg-config libssl-dev libudev-dev libgtk-3-dev libxkbcommon-dev
@@ -302,6 +307,7 @@ pacman -S pkgconf openssl libudev gtk3 libxkbcommon
 ```
 
 ### Build Dependencies (macOS)
+
 ```bash
 # Xcode Command Line Tools required
 xcode-select --install
@@ -310,6 +316,7 @@ brew install pkg-config openssl
 ```
 
 ### Build Dependencies (Windows)
+
 ```powershell
 # Visual Studio 2022 with C++ workload OR Build Tools
 # Windows SDK 10.0.19041+
@@ -319,6 +326,7 @@ brew install pkg-config openssl
 ## Quick Start
 
 ### Install via Net-Installer (Recommended)
+
 ```bash
 # Linux/macOS
 curl -fsSL https://raw.githubusercontent.com/TacShot/nodesec/main/install.sh | bash
@@ -334,6 +342,7 @@ curl ... | sudo bash -s -- --target system
 ```
 
 ### Run
+
 ```bash
 # CLI - Real-time network monitoring
 nodesec net live [--tui|--gui] [--interval 2]
@@ -354,11 +363,13 @@ nodesec audit --help
 ```
 
 ### Run Tests
+
 ```bash
 cargo test --workspace
 ```
 
 ### Development
+
 ```bash
 # Format
 cargo fmt --all -- --check
@@ -371,14 +382,16 @@ cargo build --release --workspace
 ```
 
 ## Report Naming
+
 ```
 nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM/PM}/
-├── nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM/PM}.txt
-├── nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM/PM}.json
-└── nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM/PM}.csv
+├── nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM-PM}.txt
+├── nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM-PM}.json
+└── nodesec-{platform}-{YYYY-MM-DD}-{HH-MM-SS-AM-PM}.csv
 ```
 
 ## Color Palette
+
 Limited to 7 colors for consistent visual style:
 - **White** (#FFFFFF) - Primary text, selected items
 - **Black** (#000000) - Background, frames
@@ -402,13 +415,13 @@ Comprehensive documentation is maintained under `docs/`:
 | docs/security-model.md | Security checks, threat detection, compliance mapping, trust boundaries |
 | docs/development.md | Build, test, lint, fuzz targets, contributor guidelines |
 
-A research paper describing the platform is available as `docs/nodesec_research_paper.tex` (LaTeX), with Introduction, Literature Review, Technical Design, Methodology, Testing and Validation, Performance and Results, Conclusion with Future Plans, and References sections. A companion Word report is saved at `/Users/tac/Documents/nodesec-docs/nodesec_report.docx`.
+A research paper describing the platform is available as `docs/nodesec_research_paper.md` (Markdown), with Introduction, Literature Review, Technical Design, Methodology, Testing and Validation, Performance and Results, Conclusion with Future Plans, and References sections. A companion Word report is saved at `/Users/tac/Documents/nodesec-docs/nodesec_report.docx`.
 
 ## Verification Status
 
 - `cargo test -p nodesec-core`: **29 passed, 0 failed** (14 unit tests, 15 integration tests) — verified on macOS 26.7.3, rustc 1.100.1, cargo 1.100.1.
 - `cargo check --workspace`: **passed** — all workspace crates compile.
-- Not verified: full `cargo test --workspace` on CLI/TUI/GUI/installer crates at authoring time; Linux and Windows runtime behavior; live NIST NVD API queries; end-to-end GUI/TUI runtime behavior; client-server mode with multiple agents; installer flows; measured performance and resource figures; detection accuracy (false-positive/false-negative rates). Performance and binary-size figures quoted in this README are not verified by measurement.
+- Not verified: full `cargo test --workspace` on CLI/TUI/GUI/installer crates at authoring time; Linux and Windows runtime behavior; live NIST NVD API queries; end-to-end GUI/TUI runtime behavior; client-server mode with multiple agents; installer flows; measured performance figures; detection accuracy (false-positive/false-negative rates). Performance and binary-size figures quoted in this README are not verified by measurement.
 
 ## License
 
@@ -416,10 +429,7 @@ A research paper describing the platform is available as `docs/nodesec_research_
 
 Copyright (c) 2026 Sarthak Sharma. All rights reserved.
 
-This software and associated documentation files are the sole property of
-Sarthak Sharma. You may not use, copy, modify, distribute, sell, rent,
-license, borrow, or otherwise exploit the Software without the explicit
-prior written permission of Sarthak Sharma.
+This software and associated documentation files are the sole property of Sarthak Sharma. You may not use, copy, modify, distribute, sell, rent, license, borrow, or otherwise exploit the Software without the explicit prior written permission of Sarthak Sharma.
 
 For licensing inquiries and permission requests, contact:
 Sarthak Sharma - sarthak01112004@gmail.com
