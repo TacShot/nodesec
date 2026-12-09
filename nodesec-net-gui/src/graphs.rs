@@ -474,8 +474,9 @@ impl ConnectionGraph {
 
     /// Collision detection: ensure no two node boxes overlap.
     /// Node boxes are 300x150 (cell_width x cell_height). If rects overlap,
-    /// push them apart proportionally to the overlap depth. Runs iteratively
-    /// until no overlaps remain or max iterations reached.
+    /// push them apart so centers are at least cell_width apart horizontally
+    /// or cell_height apart vertically. Runs iteratively until no overlaps
+    /// remain or max iterations reached.
     fn resolve_collisions(&mut self, width: f32, height: f32, max_iterations: usize) {
         let cell_width = 300.0;
         let cell_height = 150.0;
@@ -514,21 +515,23 @@ impl ConnectionGraph {
 
                     let intersection = rect_i.intersect(rect_j);
                     if intersection.is_positive() {
-                        // Rects overlap - compute push direction
+                        // Rects overlap - push apart so centers are at least
+                        // cell_width apart (horizontally) or cell_height apart (vertically)
                         let overlap_w = intersection.width();
                         let overlap_h = intersection.height();
 
-                        // Push along the axis with least overlap
                         if overlap_w < overlap_h {
-                            // Push horizontally
+                            // Push horizontally to full separation
                             let dir = if pos_i.x < pos_j.x { -1.0 } else { 1.0 };
-                            let push = overlap_w / 2.0 + 5.0; // +5px gap
+                            let needed = cell_width - (pos_i.x - pos_j.x).abs();
+                            let push = needed / 2.0 + 5.0; // +5px gap
                             *adjustments.get_mut(id_i).unwrap() += Vec2::new(dir * -push, 0.0);
                             *adjustments.get_mut(id_j).unwrap() += Vec2::new(dir * push, 0.0);
                         } else {
-                            // Push vertically
+                            // Push vertically to full separation
                             let dir = if pos_i.y < pos_j.y { -1.0 } else { 1.0 };
-                            let push = overlap_h / 2.0 + 5.0; // +5px gap
+                            let needed = cell_height - (pos_i.y - pos_j.y).abs();
+                            let push = needed / 2.0 + 5.0; // +5px gap
                             *adjustments.get_mut(id_i).unwrap() += Vec2::new(0.0, dir * -push);
                             *adjustments.get_mut(id_j).unwrap() += Vec2::new(0.0, dir * push);
                         }
@@ -616,13 +619,13 @@ impl ConnectionGraph {
 
                 // Draw arrowhead at target (on the border of target rect)
                 let dir = (p_end - p_start).normalized();
-                let arrow_len = 12.0;
+                let arrow_len = 12.0 * self.zoom;
                 let arrow_pos = p_end - dir * arrow_len;
                 let perp = Vec2::new(-dir.y, dir.x);
-                let arrow1 = arrow_pos + perp * 4.0;
-                let arrow2 = arrow_pos - perp * 4.0;
-                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5, edge.color));
-                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5, edge.color));
+                let arrow1 = arrow_pos + perp * 4.0 * self.zoom;
+                let arrow2 = arrow_pos - perp * 4.0 * self.zoom;
+                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5 * self.zoom, edge.color));
+                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5 * self.zoom, edge.color));
             }
         }
 
@@ -760,13 +763,13 @@ impl ConnectionGraph {
 
                 // Draw arrowhead at target (on the border of target rect)
                 let dir = (p_end - p_start).normalized();
-                let arrow_len = 12.0;
+                let arrow_len = 12.0 * self.zoom;
                 let arrow_pos = p_end - dir * arrow_len;
                 let perp = Vec2::new(-dir.y, dir.x);
-                let arrow1 = arrow_pos + perp * 4.0;
-                let arrow2 = arrow_pos - perp * 4.0;
-                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5, edge.color));
-                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5, edge.color));
+                let arrow1 = arrow_pos + perp * 4.0 * self.zoom;
+                let arrow2 = arrow_pos - perp * 4.0 * self.zoom;
+                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5 * self.zoom, edge.color));
+                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5 * self.zoom, edge.color));
             }
         }
 
