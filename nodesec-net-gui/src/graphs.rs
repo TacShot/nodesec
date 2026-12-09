@@ -496,7 +496,7 @@ impl ConnectionGraph {
         let cell_height = 150.0;
 
         // Get mouse position for manual hit testing (relative to available rect)
-        let mouse_pos = ui.input(|i| i.pointer.hover_pos());
+        let mouse_pos_rel = ui.input(|i| i.pointer.hover_pos());
 
         // Draw edges first (behind nodes), clipped to box borders
         for edge in &self.edges {
@@ -538,7 +538,7 @@ impl ConnectionGraph {
             );
 
             // Manual click test: check if mouse is within this cell rect
-            let is_hovered = mouse_pos.map_or(false, |mp| cell_rect.contains(mp));
+            let is_hovered = mouse_pos_rel.map_or(false, |mp| cell_rect.contains(mp));
             let is_selected = self.selected_node.as_deref() == Some(&node.id);
             let stroke_color = if is_selected || is_hovered {
                 crate::WHITE
@@ -635,9 +635,8 @@ impl ConnectionGraph {
         // Allocate a clickable painter area covering the whole graph rect
         let (response, _painter) = ui.allocate_painter(graph_rect.size(), egui::Sense::click());
 
-        // Get mouse position relative to graph_rect
+        // Get mouse position relative to graph_rect (same coordinate space as cell_rect)
         let mouse_pos_rel = response.hover_pos();
-        let mouse_pos = mouse_pos_rel.map(|mp| graph_rect.min + mp.to_vec2());
 
         // Draw edges first (behind nodes), clipped to box borders
         for edge in &self.edges {
@@ -679,7 +678,7 @@ impl ConnectionGraph {
             );
 
             // Manual click test: check if mouse is within this cell rect
-            let is_hovered = mouse_pos.map_or(false, |mp| cell_rect.contains(mp));
+            let is_hovered = mouse_pos_rel.map_or(false, |mp| cell_rect.contains(mp));
             let is_selected = self.selected_node.as_deref() == Some(&node.id);
             let stroke_color = if is_selected || is_hovered {
                 crate::WHITE
@@ -836,12 +835,20 @@ impl super::App {
         }
 
         // Graph canvas inside a ScrollArea so it never overlaps the control buttons above
-        ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
-            let graph_rect = ui.available_rect_before_wrap();
+        // Reserve space below for IPC path details pane
+        let available_after_controls = ui.available_rect_before_wrap();
+        let path_pane_height = if self.graph.get_ipc_path().is_some() { 90.0 } else { 0.0 };
+        let graph_height = available_after_controls.height() - path_pane_height - 20.0;
 
-            // Render graph using scroll-aware method with proper click detection
-            self.graph.render_with_scroll(ui, graph_rect);
-        });
+        ScrollArea::both()
+            .auto_shrink([false; 2])
+            .max_height(graph_height.max(200.0))
+            .show(ui, |ui| {
+                let graph_rect = ui.available_rect_before_wrap();
+
+                // Render graph using scroll-aware method with proper click detection
+                self.graph.render_with_scroll(ui, graph_rect);
+            });
 
         // IPC path details pane - always below controls, never overlapped by graph
         if let Some((label, path)) = self.graph.get_ipc_path() {
