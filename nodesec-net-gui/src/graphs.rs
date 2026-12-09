@@ -5,7 +5,7 @@
 //! Node color reflects threat score; edge color reflects connected chain.
 //! Layout: sorted by threat score first, then force-directed spread (computed once when node set changes).
 //! Edges are clipped to node borders so lines never disappear under boxes.
-use egui::{Color32, Pos2, RichText, Rect, ScrollArea, Stroke, Vec2, Align2, FontId, FontFamily};
+use egui::{Color32, Pos2, RichText, Rect, ScrollArea, Stroke, Vec2, Align2, FontId, FontFamily, epaint::CubicBezierShape};
 use std::collections::HashMap;
 use std::net::IpAddr;
 
@@ -584,6 +584,48 @@ impl ConnectionGraph {
         (p_start, p_end)
     }
 
+    /// Draw a curved "rope" edge between two node boxes using a cubic bezier curve.
+    /// The curve starts at the exit point on the source box border and ends at the
+    /// entry point on the target box border, with an arrowhead at the target.
+    fn draw_rope_edge(
+        painter: &egui::Painter,
+        p_start: Pos2,
+        p_end: Pos2,
+        stroke: Stroke,
+        zoom: f32,
+    ) {
+        let dir = (p_end - p_start).normalized();
+        let perp = Vec2::new(-dir.y, dir.x);
+
+        // Control points for a natural rope-like curve
+        let dist = p_start.distance(p_end);
+        let curve_factor = 0.25;
+        let curve_height = (dist * 0.15).clamp(20.0 * zoom, 80.0 * zoom);
+
+        let ctrl1 = p_start + dir * dist * curve_factor + perp * curve_height;
+        let ctrl2 = p_end - dir * dist * curve_factor + perp * curve_height;
+
+        // Draw the bezier curve
+        let curve = CubicBezierShape {
+            points: [p_start, ctrl1, ctrl2, p_end],
+            closed: false,
+            stroke: stroke.into(),
+            fill: Default::default(),
+        };
+        painter.add(curve);
+
+        // Draw arrowhead at target (on the border of target rect)
+        // Use tangent from ctrl2 to p_end for arrow direction
+        let arrow_dir = (p_end - ctrl2).normalized();
+        let arrow_len = 12.0 * zoom;
+        let arrow_pos = p_end - arrow_dir * arrow_len;
+        let arrow_perp = Vec2::new(-arrow_dir.y, arrow_dir.x);
+        let arrow1 = arrow_pos + arrow_perp * 4.0 * zoom;
+        let arrow2 = arrow_pos - arrow_perp * 4.0 * zoom;
+        painter.line_segment([arrow_pos, arrow1], Stroke::new(1.5 * zoom, stroke.color));
+        painter.line_segment([arrow_pos, arrow2], Stroke::new(1.5 * zoom, stroke.color));
+    }
+
     pub fn render(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_rect_before_wrap();
         let width = available.width();
@@ -609,23 +651,17 @@ impl ConnectionGraph {
                 let scaled_w = cell_width * self.zoom;
                 let scaled_h = cell_height * self.zoom;
 
-                // Clip line to rect borders so lines don't disappear under boxes
+                // Clip line to rect borders so ropes emerge from box edges
                 let (p_start, p_end) = Self::clip_line_to_rects(f_pos, t_pos, scaled_w, scaled_h);
 
-                ui.painter().line_segment(
-                    [p_start, p_end],
+                // Draw curved rope edge
+                Self::draw_rope_edge(
+                    ui.painter(),
+                    p_start,
+                    p_end,
                     Stroke::new(edge.thickness * self.zoom, edge.color),
+                    self.zoom,
                 );
-
-                // Draw arrowhead at target (on the border of target rect)
-                let dir = (p_end - p_start).normalized();
-                let arrow_len = 12.0 * self.zoom;
-                let arrow_pos = p_end - dir * arrow_len;
-                let perp = Vec2::new(-dir.y, dir.x);
-                let arrow1 = arrow_pos + perp * 4.0 * self.zoom;
-                let arrow2 = arrow_pos - perp * 4.0 * self.zoom;
-                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5 * self.zoom, edge.color));
-                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5 * self.zoom, edge.color));
             }
         }
 
@@ -753,23 +789,17 @@ impl ConnectionGraph {
                 let scaled_w = cell_width * self.zoom;
                 let scaled_h = cell_height * self.zoom;
 
-                // Clip line to rect borders so lines don't disappear under boxes
+                // Clip line to rect borders so ropes emerge from box edges
                 let (p_start, p_end) = Self::clip_line_to_rects(f_pos, t_pos, scaled_w, scaled_h);
 
-                ui.painter().line_segment(
-                    [p_start, p_end],
+                // Draw curved rope edge
+                Self::draw_rope_edge(
+                    ui.painter(),
+                    p_start,
+                    p_end,
                     Stroke::new(edge.thickness * self.zoom, edge.color),
+                    self.zoom,
                 );
-
-                // Draw arrowhead at target (on the border of target rect)
-                let dir = (p_end - p_start).normalized();
-                let arrow_len = 12.0 * self.zoom;
-                let arrow_pos = p_end - dir * arrow_len;
-                let perp = Vec2::new(-dir.y, dir.x);
-                let arrow1 = arrow_pos + perp * 4.0 * self.zoom;
-                let arrow2 = arrow_pos - perp * 4.0 * self.zoom;
-                ui.painter().line_segment([arrow_pos, arrow1], Stroke::new(1.5 * self.zoom, edge.color));
-                ui.painter().line_segment([arrow_pos, arrow2], Stroke::new(1.5 * self.zoom, edge.color));
             }
         }
 
