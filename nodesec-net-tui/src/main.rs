@@ -129,7 +129,7 @@ pub struct ProcessTreeItem {
     pub name: String,
     pub path: Option<String>,
     pub user: Option<String>,
-    pub connections: Vec<NetworkConnection>,
+    pub connections: Vec<ConnectionItem>,
     pub children: Vec<ProcessTreeItem>,
     pub total_threat_score: u8,
     pub is_suspicious: bool,
@@ -163,9 +163,9 @@ impl ProcessTreeItem {
                     is_suspicious: false,
                 }
             });
-            entry.connections.push(conn.clone());
-            entry.total_threat_score = entry.total_threat_score.max(conn.threat_score);
-            entry.is_suspicious = entry.is_suspicious || conn.is_suspicious;
+            entry.connections.push(item.clone());
+            entry.total_threat_score = entry.total_threat_score.max(item.connection.threat_score);
+            entry.is_suspicious = entry.is_suspicious || item.connection.is_suspicious;
         }
         let mut processes: Vec<ProcessTreeItem> = process_map.into_values().collect();
         processes.sort_by(|a, b| b.total_threat_score.cmp(&a.total_threat_score));
@@ -423,6 +423,275 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    fn has_selection(&self) -> bool {
+        match self.selected_tab {
+            Tab::Connections => self.selected_connection.is_some(),
+            Tab::ProcessTree => self.selected_process.is_some(),
+            Tab::ApplicationList => self.selected_connection.is_some(),
+            Tab::Alerts => self.selected_alert.is_some(),
+            Tab::Graph => self.selected_process.is_some(),
+            _ => false,
+        }
+    }
+
+    fn render_details_pane(&self, frame: &mut Frame, area: Rect) {
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled("DETAILS", Style::default().fg(ORANGE).add_modifier(Modifier::BOLD))));
+        lines.push(Line::from(""));
+
+        match self.selected_tab {
+            Tab::Connections => {
+                if let Some(idx) = self.selected_connection {
+                    if let Some(item) = self.connections.get(idx) {
+                        let conn = &item.connection;
+                        let threat_color = item.threat_level.color();
+                        lines.push(Line::from(vec![
+                            Span::styled("Process: ", Style::default().fg(GRAY)),
+                            Span::styled(&conn.process_name, Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("PID: ", Style::default().fg(GRAY)),
+                            Span::styled(conn.pid.to_string(), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Protocol: ", Style::default().fg(GRAY)),
+                            Span::styled(format!("{:?}", conn.protocol), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("State: ", Style::default().fg(GRAY)),
+                            Span::styled(format!("{:?}", conn.state), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Source: ", Style::default().fg(GRAY)),
+                            Span::styled(format!("{}:{}", conn.src_ip, conn.src_port), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Destination: ", Style::default().fg(GRAY)),
+                            Span::styled(format!("{}:{}", conn.dst_ip, conn.dst_port), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Threat Level: ", Style::default().fg(GRAY)),
+                            Span::styled(item.threat_level.label(), Style::default().fg(threat_color).add_modifier(Modifier::BOLD)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Threat Score: ", Style::default().fg(GRAY)),
+                            Span::styled(conn.threat_score.to_string(), Style::default().fg(threat_color)),
+                        ]));
+                        if let Some(path) = &conn.process_path {
+                            lines.push(Line::from(vec![
+                                Span::styled("Path: ", Style::default().fg(GRAY)),
+                                Span::styled(path, Style::default().fg(WHITE)),
+                            ]));
+                        }
+                        if let Some(cmd) = &conn.command_line {
+                            lines.push(Line::from(vec![
+                                Span::styled("Cmd: ", Style::default().fg(GRAY)),
+                                Span::styled(cmd, Style::default().fg(GRAY)),
+                            ]));
+                        }
+                        if let Some(user) = &conn.user {
+                            lines.push(Line::from(vec![
+                                Span::styled("User: ", Style::default().fg(GRAY)),
+                                Span::styled(user, Style::default().fg(WHITE)),
+                            ]));
+                        }
+                    }
+                }
+            }
+            Tab::ProcessTree => {
+                if let Some(pid) = self.selected_process {
+                    let terminated = &self.terminated_pids;
+                    let connections: Vec<ConnectionItem> = self.connections.iter()
+                        .filter(|i| !terminated.contains(&i.connection.pid))
+                        .cloned()
+                        .collect();
+                    let processes = ProcessTreeItem::from_connections(&connections);
+                    if let Some(proc) = processes.iter().find(|p| p.pid == pid) {
+                        let threat_color = match proc.total_threat_score {
+                            0..=25 => GREEN,
+                            26..=49 => YELLOW,
+                            50..=74 => Color::Rgb(255, 165, 0),
+                            75..=89 => Color::Rgb(255, 100, 100),
+                            _ => RED,
+                        };
+                        let proc_name = proc.name.clone();
+                        let proc_pid = proc.pid;
+                        let proc_path = proc.path.clone();
+                        let proc_user = proc.user.clone();
+                        let proc_conns = proc.connections.len();
+                        let proc_threat = proc.total_threat_score;
+                        let proc_suspicious = proc.is_suspicious;
+                        let proc_conns_vec = proc.connections.clone();
+                        let threat_color_val = threat_color;
+                        
+                        lines.push(Line::from(vec![
+                            Span::styled("Process: ", Style::default().fg(GRAY)),
+                            Span::styled(proc_name, Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("PID: ", Style::default().fg(GRAY)),
+                            Span::styled(proc_pid.to_string(), Style::default().fg(WHITE)),
+                        ]));
+                        if let Some(path) = proc_path {
+                            lines.push(Line::from(vec![
+                                Span::styled("Path: ", Style::default().fg(GRAY)),
+                                Span::styled(path, Style::default().fg(WHITE)),
+                            ]));
+                        }
+                        if let Some(user) = proc_user {
+                            lines.push(Line::from(vec![
+                                Span::styled("User: ", Style::default().fg(GRAY)),
+                                Span::styled(user, Style::default().fg(WHITE)),
+                            ]));
+                        }
+                        lines.push(Line::from(vec![
+                            Span::styled("Connections: ", Style::default().fg(GRAY)),
+                            Span::styled(proc_conns.to_string(), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Threat Score: ", Style::default().fg(GRAY)),
+                            Span::styled(proc_threat.to_string(), Style::default().fg(threat_color_val)),
+                        ]));
+                        let status_text = if proc_suspicious { "SUSPICIOUS" } else { "OK" };
+                        lines.push(Line::from(vec![
+                            Span::styled("Status: ", Style::default().fg(GRAY)),
+                            Span::styled(status_text, Style::default().fg(threat_color_val).add_modifier(Modifier::BOLD)),
+                        ]));
+                        lines.push(Line::from(""));
+                        lines.push(Line::from(Span::styled("Connections:", Style::default().fg(ORANGE).add_modifier(Modifier::BOLD))));
+                        for conn_item in &proc_conns_vec {
+                            let threat_c = conn_item.threat_level.color();
+                            lines.push(Line::from(vec![
+                                Span::styled(format!("  {:?} -> {}:{} ", conn_item.connection.protocol, conn_item.connection.dst_ip, conn_item.connection.dst_port), Style::default().fg(GRAY)),
+                                Span::styled(conn_item.threat_level.label(), Style::default().fg(threat_c)),
+                            ]));
+                        }
+                    }
+                }
+            }
+            Tab::ApplicationList => {
+                if let Some(idx) = self.selected_connection {
+                    let terminated = &self.terminated_pids;
+                    let connections: Vec<ConnectionItem> = self.connections.iter()
+                        .filter(|i| !terminated.contains(&i.connection.pid))
+                        .cloned()
+                        .collect();
+                    use std::collections::HashMap;
+                    let mut proc_map: HashMap<u32, (String, Vec<ConnectionItem>)> = HashMap::new();
+                    for item in &connections {
+                        let conn = &item.connection;
+                        if conn.pid == 0 { continue; }
+                        let entry = proc_map.entry(conn.pid).or_insert_with(|| (conn.process_name.clone(), Vec::new()));
+                        entry.1.push(item.clone());
+                    }
+                    let mut apps: Vec<(u32, String, usize, u8)> = proc_map.into_iter()
+                        .map(|(pid, (name, conns))| {
+                            let max_threat = conns.iter().map(|c| c.connection.threat_score).max().unwrap_or(0);
+                            (pid, name, conns.len(), max_threat)
+                        })
+                        .collect();
+                    apps.sort_by(|a, b| {
+                        match self.sort_by {
+                            SortBy::Name => a.1.cmp(&b.1),
+                            SortBy::Threat => b.3.cmp(&a.3),
+                            SortBy::Connections => b.2.cmp(&a.2),
+                            SortBy::PID => a.0.cmp(&b.0),
+                        }
+                    });
+                    if !self.sort_ascending { apps.reverse(); }
+                    if idx < apps.len() {
+                        let (pid, name, conns_count, threat) = &apps[idx];
+                        let threat_color = match *threat {
+                            0..=25 => GREEN,
+                            26..=49 => YELLOW,
+                            50..=74 => Color::Rgb(255, 165, 0),
+                            75..=89 => Color::Rgb(255, 100, 100),
+                            _ => RED,
+                        };
+                        lines.push(Line::from(vec![
+                            Span::styled("Application: ", Style::default().fg(GRAY)),
+                            Span::styled(name.clone(), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("PID: ", Style::default().fg(GRAY)),
+                            Span::styled(pid.to_string(), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Connections: ", Style::default().fg(GRAY)),
+                            Span::styled(conns_count.to_string(), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Max Threat: ", Style::default().fg(GRAY)),
+                            Span::styled(threat.to_string(), Style::default().fg(threat_color)),
+                        ]));
+                    }
+                }
+            }
+            Tab::Alerts => {
+                if let Some(idx) = self.selected_alert {
+                    let mut sorted_alerts: Vec<AlertEntry> = self.alerts.clone();
+                    sorted_alerts.sort_by(|a, b| b.threat_score.cmp(&a.threat_score)
+                        .then_with(|| b.timestamp.cmp(&a.timestamp))
+                        .then_with(|| a.pid.cmp(&b.pid))
+                        .then_with(|| a.process_name.cmp(&b.process_name)));
+                    if let Some(alert) = sorted_alerts.iter().filter(|a| !a.dismissed).nth(idx) {
+                        let threat_color = if alert.threat_score >= 75 { RED } else { YELLOW };
+                        let alert_process = alert.process_name.clone();
+                        let alert_pid = alert.pid;
+                        let alert_dst_ip = alert.dst_ip.clone();
+                        let alert_dst_port = alert.dst_port;
+                        let alert_threat = alert.threat_score;
+                        let alert_timestamp = alert.timestamp.clone();
+                        let alert_dismissed = alert.dismissed;
+                        let threat_color_val = threat_color;
+                        
+                        lines.push(Line::from(vec![
+                            Span::styled("Alert: ", Style::default().fg(GRAY)),
+                            Span::styled(alert_process, Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("PID: ", Style::default().fg(GRAY)),
+                            Span::styled(alert_pid.to_string(), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Destination: ", Style::default().fg(GRAY)),
+                            Span::styled(format!("{}:{}", alert_dst_ip, alert_dst_port), Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Threat Score: ", Style::default().fg(GRAY)),
+                            Span::styled(alert_threat.to_string(), Style::default().fg(threat_color_val)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Timestamp: ", Style::default().fg(GRAY)),
+                            Span::styled(alert_timestamp, Style::default().fg(WHITE)),
+                        ]));
+                        lines.push(Line::from(vec![
+                            Span::styled("Dismissed: ", Style::default().fg(GRAY)),
+                            Span::styled(if alert_dismissed { "Yes" } else { "No" }, Style::default().fg(threat_color_val)),
+                        ]));
+                    }
+                }
+            }
+            Tab::Graph => {
+                if let Some(pid) = self.selected_process {
+                    lines.push(Line::from(vec![
+                        Span::styled("Graph Node: ", Style::default().fg(GRAY)),
+                        Span::styled(format!("PID: {}", pid), Style::default().fg(WHITE)),
+                    ]));
+                    lines.push(Line::from(Span::styled("IPC connections shown in graph view.", Style::default().fg(GRAY))));
+                }
+            }
+            _ => {
+                lines.push(Line::from(Span::styled("Select an item to view details.", Style::default().fg(GRAY))));
+            }
+        }
+
+        let paragraph = Paragraph::new(Text::from(lines))
+            .block(Block::default().borders(Borders::ALL).title("DETAILS").border_style(Style::default().fg(ORANGE)))
+            .wrap(ratatui::widgets::Wrap { trim: true });
+        frame.render_widget(paragraph, area);
     }
 
     async fn handle_key(&mut self, key: KeyCode) -> Result<bool> {
@@ -872,7 +1141,21 @@ impl App {
         self.table_area = chunks[2];
         self.render_header(frame, chunks[0]);
         self.render_tabs(frame, chunks[1]);
-        self.render_content(frame, chunks[2]);
+        
+        // Split content area: main table on left, details pane on right (if item selected)
+        let content_area = chunks[2];
+        if self.has_selection() {
+            let detail_chunks = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Percentage(65), Constraint::Percentage(35)])
+                .split(content_area);
+            self.table_area = detail_chunks[0];
+            self.render_content(frame, detail_chunks[0]);
+            self.render_details_pane(frame, detail_chunks[1]);
+        } else {
+            self.table_area = content_area;
+            self.render_content(frame, content_area);
+        }
         self.render_footer(frame, chunks[3]);
     }
 
@@ -912,9 +1195,10 @@ impl App {
         let mut x = area.x + 1;
         for (i, label) in tab_labels.iter().enumerate() {
             let label_width = label.len() as u16;
-            let region_width = if label_width > equal_tab_width { label_width } else { equal_tab_width } + if i < tab_labels.len() - 1 { divider_width } else { 0 };
+            // Use equal_tab_width for all tabs to match Tabs widget internal layout
+            let region_width = equal_tab_width + if i < tab_labels.len() - 1 { divider_width } else { 0 };
             self.tab_regions[i] = Some((x, x.saturating_add(region_width)));
-            x = x.saturating_add(label_width).saturating_add(if i < tab_labels.len() - 1 { divider_width } else { 0 });
+            x = x.saturating_add(region_width);
         }
         let tabs = Tabs::new(tab_labels)
             .select(self.selected_tab as usize)

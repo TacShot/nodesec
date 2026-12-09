@@ -122,10 +122,11 @@ impl ConnectionGraph {
         let cols = ((n as f32).sqrt().ceil() as i32).max(1);
         let rows = ((n as i32 + cols - 1) / cols).max(1);
 
-        // Cell sizes must be at least the box dimensions (300x150) to prevent overlaps.
-        // If available space is too small, nodes will be pushed off-screen but user can pan/zoom.
-        let cell_w = (width / cols as f32).max(300.0);
-        let cell_h = (height / rows as f32).max(150.0);
+        // Cell sizes must be LARGER than box dimensions (300x150) to create gaps between boxes.
+        // Box width=300, height=150. Cell width=400 gives 100px horizontal gap,
+        // Cell height=220 gives 70px vertical gap between boxes.
+        let cell_w = (width / cols as f32).max(400.0);
+        let cell_h = (height / rows as f32).max(220.0);
 
         for (i, id) in node_ids.iter().enumerate() {
             let row = i / cols as usize;
@@ -633,42 +634,16 @@ impl ConnectionGraph {
         // Get mouse position for manual hit testing (relative to available rect)
         let mouse_pos_rel = ui.input(|i| i.pointer.hover_pos());
 
-        // Draw edges first (behind nodes), clipped to box borders
-        for edge in &self.edges {
-            let f_node = self.nodes.get(edge.from.as_str());
-            let t_node = self.nodes.get(edge.to.as_str());
-            if let (Some(f), Some(t)) = (f_node, t_node) {
-                let f_pos = center + f.pos.to_vec2() * self.zoom;
-                let t_pos = center + t.pos.to_vec2() * self.zoom;
-
-                // Scale cell size by zoom for clipping
-                let scaled_w = cell_width * self.zoom;
-                let scaled_h = cell_height * self.zoom;
-
-                // Clip line to rect borders so ropes emerge from box edges
-                let (p_start, p_end) = Self::clip_line_to_rects(f_pos, t_pos, scaled_w, scaled_h);
-
-                // Draw curved rope edge
-                Self::draw_rope_edge(
-                    ui.painter(),
-                    p_start,
-                    p_end,
-                    Stroke::new(edge.thickness * self.zoom, edge.color),
-                    self.zoom,
-                );
-            }
-        }
-
-        // Draw nodes with manual hit testing
+        // Draw nodes first (so edges render on top, clipped to borders)
         for (_id, node) in &self.nodes {
             // Scale cell size by zoom
-            let cell_width = 300.0 * self.zoom;
-            let cell_height = 150.0 * self.zoom;
+            let cell_width_z = cell_width * self.zoom;
+            let cell_height_z = cell_height * self.zoom;
             // Use from_center_size so the rect is centered exactly at the node position
             // at any zoom level
             let cell_rect = egui::Rect::from_center_size(
                 center + node.pos.to_vec2() * self.zoom,
-                Vec2::new(cell_width, cell_height),
+                Vec2::new(cell_width_z, cell_height_z),
             );
 
             // Manual click test: check if mouse is within this cell rect
@@ -699,7 +674,7 @@ impl ConnectionGraph {
 
             // Scale text with zoom so it stays readable and proportional at any zoom level.
             // Clamp font sizes to reasonable bounds and truncate text to fit inside box.
-            let box_w = cell_width * 0.85; // 15% padding inside box
+            let box_w = cell_width_z * 0.85; // 15% padding inside box
             let label_scale = (13.0 * self.zoom).clamp(7.0, 24.0);
             let detail_scale = (10.0 * self.zoom).clamp(7.0, 18.0);
             // Truncate label to fit box width at current zoom
@@ -765,6 +740,32 @@ impl ConnectionGraph {
                         self.selected_node = Some(node.id.clone());
                     }
                 }
+            }
+        }
+
+        // Draw edges ON TOP of nodes, clipped to box borders so they emerge cleanly
+        for edge in &self.edges {
+            let f_node = self.nodes.get(edge.from.as_str());
+            let t_node = self.nodes.get(edge.to.as_str());
+            if let (Some(f), Some(t)) = (f_node, t_node) {
+                let f_pos = center + f.pos.to_vec2() * self.zoom;
+                let t_pos = center + t.pos.to_vec2() * self.zoom;
+
+                // Scale cell size by zoom for clipping
+                let scaled_w = cell_width * self.zoom;
+                let scaled_h = cell_height * self.zoom;
+
+                // Clip line to rect borders so ropes emerge from box edges
+                let (p_start, p_end) = Self::clip_line_to_rects(f_pos, t_pos, scaled_w, scaled_h);
+
+                // Draw curved rope edge
+                Self::draw_rope_edge(
+                    ui.painter(),
+                    p_start,
+                    p_end,
+                    Stroke::new(edge.thickness * self.zoom, edge.color),
+                    self.zoom,
+                );
             }
         }
     }
