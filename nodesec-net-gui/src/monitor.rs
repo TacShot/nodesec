@@ -102,6 +102,12 @@ pub fn start_monitoring(
 
             for event in events {
             let mut event = event;
+
+            // Skip if connection matches an ignore rule
+            if monitor_state.should_ignore(&event) {
+                continue;
+            }
+
             // Apply threat detection
             let threat_score = {
                 let mut detector = monitor_state.threat_detector.lock().unwrap();

@@ -165,6 +165,7 @@ struct App {
     details_selected_tab: Tab,
     details_selected_conn: Option<nodesec_core::models::NetworkConnection>,
     details_selected_pid: Option<u32>,
+    details_selected_alert: Option<usize>,
     details_selected_node: Option<String>,
     details_selected_node_text: Option<String>,
     // Details pane visibility
@@ -174,6 +175,8 @@ struct App {
     conn_sort_dir: SortDir,
     proc_sort_field: SortField,
     proc_sort_dir: SortDir,
+    app_sort_field: SortField,
+    app_sort_dir: SortDir,
     
     // Sort state tracking
     
@@ -201,6 +204,7 @@ impl App {
             details_selected_tab: Tab::Dashboard,
             details_selected_conn: None,
             details_selected_pid: None,
+            details_selected_alert: None,
             details_selected_node: None,
             details_selected_node_text: None,
             show_details_pane: true,
@@ -208,8 +212,9 @@ impl App {
             conn_sort_dir: SortDir::Desc,
             proc_sort_field: SortField::Process,
             proc_sort_dir: SortDir::Asc,
-    
-    
+            app_sort_field: SortField::ThreatScore,
+            app_sort_dir: SortDir::Desc,
+
             graph_offset: egui::Vec2::ZERO,
             graph_zoom: 1.0,
         }
@@ -1016,6 +1021,50 @@ impl App {
         ui.label(egui::RichText::new("Applications with network connections").color(GRAY).size(11.0));
         ui.add_space(8.0);
 
+        // Sort controls
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Sort by:").color(TEXT_MUTED).size(10.0));
+            let sort_label = match self.app_sort_field {
+                SortField::Process => "Name",
+                SortField::ThreatScore => "Threat",
+                SortField::Connections => "Conns",
+                _ => "Name",
+            };
+            let sort_icon = match self.app_sort_dir {
+                SortDir::Asc => "▲",
+                SortDir::Desc => "▼",
+            };
+            if ui.button(format!("{} {}", sort_label, sort_icon)).clicked() {
+                self.app_sort_dir.toggle();
+            }
+            ui.add_space(8.0);
+            if ui.button("Name ▲▼").clicked() {
+                if self.app_sort_field == SortField::Process {
+                    self.app_sort_dir.toggle();
+                } else {
+                    self.app_sort_field = SortField::Process;
+                    self.app_sort_dir = SortDir::Asc;
+                }
+            }
+            if ui.button("Threat ▲▼").clicked() {
+                if self.app_sort_field == SortField::ThreatScore {
+                    self.app_sort_dir.toggle();
+                } else {
+                    self.app_sort_field = SortField::ThreatScore;
+                    self.app_sort_dir = SortDir::Desc;
+                }
+            }
+            if ui.button("Conns ▲▼").clicked() {
+                if self.app_sort_field == SortField::Connections {
+                    self.app_sort_dir.toggle();
+                } else {
+                    self.app_sort_field = SortField::Connections;
+                    self.app_sort_dir = SortDir::Desc;
+                }
+            }
+        });
+        ui.add_space(8.0);
+
         let connections = self.monitor_state.connections.lock().unwrap();
         let terminated = self.monitor_state.terminated_pids.lock().unwrap().clone();
 
@@ -1042,7 +1091,7 @@ impl App {
             return;
         }
 
-        // Sort by threat score (max threat in app) descending
+        // Build app list with sort keys
         let mut apps: Vec<(String, Vec<crate::state::ConnectionItem>, u8)> = app_map
             .into_iter()
             .map(|(name, conns)| {
@@ -1050,7 +1099,34 @@ impl App {
                 (name, conns, max_threat)
             })
             .collect();
-        apps.sort_by(|a, b| b.2.cmp(&a.2));
+
+        // Apply sort
+        match self.app_sort_field {
+            SortField::Process => {
+                if self.app_sort_dir == SortDir::Asc {
+                    apps.sort_by(|a, b| a.0.cmp(&b.0));
+                } else {
+                    apps.sort_by(|a, b| b.0.cmp(&a.0));
+                }
+            }
+            SortField::ThreatScore => {
+                if self.app_sort_dir == SortDir::Asc {
+                    apps.sort_by(|a, b| a.2.cmp(&b.2));
+                } else {
+                    apps.sort_by(|a, b| b.2.cmp(&a.2));
+                }
+            }
+            SortField::Connections => {
+                if self.app_sort_dir == SortDir::Asc {
+                    apps.sort_by(|a, b| a.1.len().cmp(&b.1.len()));
+                } else {
+                    apps.sort_by(|a, b| b.1.len().cmp(&a.1.len()));
+                }
+            }
+            _ => {
+                apps.sort_by(|a, b| b.2.cmp(&a.2));
+            }
+        }
 
         // Summary count
         ui.label(
@@ -1079,6 +1155,9 @@ impl App {
             dest_ports.sort();
             dest_ports.dedup();
 
+            // Get process path from first connection
+            let process_path = conns.iter().find_map(|c| c.connection.process_path.clone());
+
             ui.group(|ui| {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -1100,6 +1179,42 @@ impl App {
                             .color(TEXT_MUTED)
                             .size(11.0),
                     );
+
+                    // Action buttons
+                    ui.add_space(16.0);
+                    if ui.button("Terminate").clicked() {
+                        if let Some(first_conn) = conns.first() {
+                            let pid = first_conn.connection.pid;
+                            let pname = first_conn.connection.process_name.clone();
+                            crate::monitor::terminate_process(pid, &pname, &self.monitor_state);
+                            self.monitor_state.terminated_pids.lock().unwrap().insert(pid);
+                        }
+                    }
+                    if let Some(path) = &process_path {
+                        if ui.button("Open Folder").clicked() {
+                            #[cfg(target_os = "macos")]
+                            {
+                                let _ = std::process::Command::new("open")
+                                    .args(["-R", path])
+                                    .spawn();
+                            }
+                            #[cfg(target_os = "linux")]
+                            {
+                                let _ = std::process::Command::new("xdg-open")
+                                    .args([std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("."))])
+                                    .spawn();
+                            }
+                            #[cfg(target_os = "windows")]
+                            {
+                                let _ = std::process::Command::new("explorer")
+                                    .args(["/select,", path])
+                                    .spawn();
+                            }
+                        }
+                        if ui.button("Copy Path").clicked() {
+                            ui.output_mut(|o| o.copied_text = path.clone());
+                        }
+                    }
                 });
 
                 // Destinations
@@ -1111,6 +1226,12 @@ impl App {
                 let port_str: Vec<String> = dest_ports.iter().map(|p| p.to_string()).collect();
                 ui.label(egui::RichText::new("Ports:").color(TEXT_MUTED).size(10.0));
                 ui.label(egui::RichText::new(port_str.join(", ")).color(WHITE).size(11.0));
+
+                // Path
+                if let Some(path) = &process_path {
+                    ui.label(egui::RichText::new("Path:").color(TEXT_MUTED).size(10.0));
+                    ui.label(egui::RichText::new(path).color(WHITE).size(10.0));
+                }
 
                 ui.add_space(4.0);
             });
@@ -2289,6 +2410,7 @@ impl eframe::App for App {
                         self.selected_tab = tab.clone();
                         self.details_selected_conn = None;
                         self.details_selected_pid = None;
+                        self.details_selected_alert = None;
                         self.details_selected_node = None;
                         self.details_selected_node_text = None;
                     }
@@ -2305,7 +2427,11 @@ impl eframe::App for App {
                 Tab::Connections => self.render_connections(ui),
                 Tab::ProcessTree => self.render_process_tree(ui),
                 Tab::ConnectionGraph => self.render_application_list(ui),
-                Tab::Alerts => self.render_alerts(ui),
+                Tab::Alerts => {
+                    if let Some(alert_idx) = crate::ui::render_alerts(ui, &self.monitor_state) {
+                        self.details_selected_alert = Some(alert_idx);
+                    }
+                }
                 Tab::Statistics => self.render_statistics(ui),
                 Tab::Audit => self.render_audit(ui),
                 Tab::Reports => self.render_reports(ui),
@@ -2376,6 +2502,57 @@ impl eframe::App for App {
                                 });
                             }
                         }
+                        Tab::Alerts => {
+                            if let Some(alert_idx) = self.details_selected_alert {
+                                let alert_opt = {
+                                    let alerts = self.monitor_state.alerts.lock().unwrap();
+                                    alerts.get(alert_idx).cloned()
+                                };
+                                if let Some(alert) = alert_opt {
+                                    ui.heading(egui::RichText::new("Alert Details").color(PRIMARY).strong());
+                                    ui.separator();
+                                    ui.add_space(4.0);
+                                    crate::ui::detail_row(ui, "Process", &alert.process_name);
+                                    crate::ui::detail_row(ui, "PID", &alert.pid.to_string());
+                                    crate::ui::detail_row(ui, "Destination IP", &alert.dst_ip);
+                                    crate::ui::detail_row(ui, "Destination Port", &alert.dst_port.to_string());
+                                    crate::ui::detail_row(ui, "Threat Score", &alert.threat_score.to_string());
+                                    crate::ui::detail_row(ui, "Timestamp", &alert.timestamp);
+                                    crate::ui::detail_row(ui, "Dismissed", if alert.dismissed { "Yes" } else { "No" });
+                                    
+                                    ui.add_space(8.0);
+                                    ui.separator();
+                                    ui.add_space(4.0);
+                                    
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Dismiss").clicked() {
+                                            self.monitor_state.dismiss_alert(alert_idx);
+                                            self.details_selected_alert = None;
+                                        }
+                                        if ui.button("Terminate Process").clicked() {
+                                            let pid = alert.pid;
+                                            let pname = alert.process_name.clone();
+                                            crate::monitor::terminate_process(pid, &pname, &self.monitor_state);
+                                            self.monitor_state.terminated_pids.lock().unwrap().insert(pid);
+                                        }
+                                        if ui.button("Block IP").clicked() {
+                                            let ip = alert.dst_ip.clone();
+                                            let pid = alert.pid;
+                                            let pname = alert.process_name.clone();
+                                            crate::monitor::block_ip(&ip, pid, &pname, &self.monitor_state);
+                                        }
+                                    });
+                                } else {
+                                    ui.centered_and_justified(|ui| {
+                                        ui.label(egui::RichText::new("Alert not found").color(TEXT_MUTED));
+                                    });
+                                }
+                            } else {
+                                ui.centered_and_justified(|ui| {
+                                    ui.label(egui::RichText::new("Click \"View Details\" on an alert to see details").color(TEXT_MUTED));
+                                });
+                            }
+                        }
                         Tab::Dashboard => {
                             self.render_dashboard_summary(ui);
                         }
@@ -2440,6 +2617,7 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             details_selected_tab: Tab::Dashboard,
             details_selected_conn: None,
             details_selected_pid: None,
+            details_selected_alert: None,
             details_selected_node: None,
             details_selected_node_text: None,
             show_details_pane: true,
@@ -2447,8 +2625,9 @@ pub fn run_net_gui() -> Result<(), Box<dyn std::error::Error>> {
             conn_sort_dir: SortDir::Desc,
             proc_sort_field: SortField::Process,
             proc_sort_dir: SortDir::Asc,
-    
-    
+            app_sort_field: SortField::ThreatScore,
+            app_sort_dir: SortDir::Desc,
+
             graph_offset: egui::Vec2::ZERO,
             graph_zoom: 1.0,
         };

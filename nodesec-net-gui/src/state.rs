@@ -408,12 +408,44 @@ impl MonitorState {
     
     pub fn add_ignore_rule(&self, rule: IgnoreRule) {
         let mut settings = self.scan_settings.lock().unwrap();
-        settings.ignore_rules.push(rule);
+        // Check for duplicates (same process_name + pid + port)
+        let exists = settings.ignore_rules.iter().any(|r| {
+            r.process_name == rule.process_name
+                && r.pid == rule.pid
+                && r.port == rule.port
+        });
+        if !exists {
+            settings.ignore_rules.push(rule.clone());
+            self.add_action_log(crate::state::ActionLogEntry {
+                timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                action: crate::state::ActionType::IgnoreRuleAdd,
+                pid: rule.pid.unwrap_or(0),
+                process_name: rule.process_name.unwrap_or_default(),
+                port: rule.port,
+                ip: rule.ip,
+                rule: rule.description.clone(),
+                success: true,
+                details: format!("Added ignore rule: {}", rule.description),
+            });
+        }
     }
-    
+
     pub fn remove_ignore_rule(&self, rule_id: &str) {
         let mut settings = self.scan_settings.lock().unwrap();
-        settings.ignore_rules.retain(|r| r.id != rule_id);
+        if let Some(rule) = settings.ignore_rules.iter().find(|r| r.id == rule_id).cloned() {
+            settings.ignore_rules.retain(|r| r.id != rule_id);
+            self.add_action_log(crate::state::ActionLogEntry {
+                timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                action: crate::state::ActionType::IgnoreRuleRemove,
+                pid: rule.pid.unwrap_or(0),
+                process_name: rule.process_name.unwrap_or_default(),
+                port: rule.port,
+                ip: rule.ip,
+                rule: rule.description.clone(),
+                success: true,
+                details: format!("Removed ignore rule: {}", rule.description),
+            });
+        }
     }
     
     pub fn should_ignore(&self, conn: &NetworkConnection) -> bool {

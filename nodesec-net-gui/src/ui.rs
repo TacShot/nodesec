@@ -405,6 +405,72 @@ pub fn render_connection_detail_topdown(
         ui.add_space(4.0);
     }
 
+    // Threat Score Breakdown
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new("Threat Score Breakdown").color(PRIMARY).strong());
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(format!("Total Score: {}/100", conn.threat_score))
+        .color(item.threat_level.color()).size(13.0).strong());
+    ui.add_space(4.0);
+    
+    let mut breakdown: Vec<(&str, i16, &str)> = Vec::new();
+    
+    // Destination analysis
+    if conn.dst_ip.is_loopback() || conn.dst_ip.is_multicast() {
+        breakdown.push(("Destination: Internal/Multicast", 0, "Local or multicast address"));
+    } else {
+        breakdown.push(("Destination: External", 15, "External IP address"));
+    }
+    
+    // Port analysis
+    if conn.dst_port < 1024 {
+        breakdown.push(("Port: Well-Known (<1024)", 10, "Privileged port"));
+    } else if conn.dst_port > 49152 {
+        breakdown.push(("Port: Ephemeral (>49152)", 5, "Dynamic/private port"));
+    } else {
+        breakdown.push(("Port: Registered", 0, "Standard registered port"));
+    }
+    
+    // Suspicious ports
+    let suspicious_ports: [u16; 10] = [1337, 31337, 4444, 5555, 6666, 6667, 12345, 54321, 1234, 4343];
+    if suspicious_ports.contains(&conn.dst_port) {
+        breakdown.push(("Port: Suspicious", 30, "Known malware/backdoor port"));
+    }
+    
+    // Web ports (generally safe)
+    if conn.dst_port == 80 || conn.dst_port == 443 {
+        breakdown.push(("Port: Web (80/443)", -5, "Standard web traffic"));
+    }
+    
+    // Threat level summary
+    let level_text = match item.threat_level {
+        crate::state::ThreatLevel::Safe => "SAFE - No significant risk factors",
+        crate::state::ThreatLevel::Low => "LOW - Minimal risk factors",
+        crate::state::ThreatLevel::Medium => "MEDIUM - Moderate risk factors",
+        crate::state::ThreatLevel::High => "HIGH - Significant risk factors",
+        crate::state::ThreatLevel::Critical => "CRITICAL - Severe risk factors",
+    };
+    
+    for (factor, score, desc) in &breakdown {
+        let color = if *score > 15 { RED } else if *score > 0 { ORANGE } else if *score < 0 { GREEN } else { GRAY };
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(*factor).color(theme_text_color(ui)).size(10.0));
+            ui.add_space(8.0);
+            ui.colored_label(color, egui::RichText::new(format!("{}", score)).size(10.0));
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new(*desc).color(theme_muted_color(ui)).size(9.0));
+        });
+        ui.add_space(2.0);
+    }
+    
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Threat Level:").color(theme_muted_color(ui)).size(11.0).strong());
+        ui.add_space(8.0);
+        ui.colored_label(item.threat_level.color(), egui::RichText::new(level_text).size(11.0));
+    });
+
     ui.separator();
     ui.add_space(4.0);
 
@@ -801,8 +867,8 @@ pub fn render_settings(
                             && r.pid == Some(conn.pid)
                     });
 
-                    if ui.button(if already_ignored { "Ignored" } else { "Add Ignore" }).clicked() {
-                        settings.ignore_rules.push(crate::state::IgnoreRule {
+                    if ui.button(if already_ignored { "Ignored" } else { "Add Ignore" }).clicked() && !already_ignored {
+                        let rule = crate::state::IgnoreRule {
                             id: uuid::Uuid::new_v4().to_string(),
                             process_name: Some(conn.process_name.clone()),
                             process_path: conn.process_path.clone(),
@@ -812,6 +878,18 @@ pub fn render_settings(
                             protocol: Some(conn.protocol.clone()),
                             created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                             description: format!("Ignore process: {} (PID: {})", conn.process_name, conn.pid),
+                        };
+                        settings.ignore_rules.push(rule.clone());
+                        monitor_state.add_action_log(crate::state::ActionLogEntry {
+                            timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                            action: crate::state::ActionType::IgnoreRuleAdd,
+                            pid: conn.pid,
+                            process_name: conn.process_name.clone(),
+                            port: Some(conn.dst_port),
+                            ip: Some(conn.dst_ip.to_string()),
+                            rule: rule.description.clone(),
+                            success: true,
+                            details: format!("Added ignore rule: {}", rule.description),
                         });
                     }
 
@@ -851,6 +929,15 @@ pub fn render_settings(
                     let mut suggestions: Vec<_> = suspicious_procs.into_iter().collect();
                     suggestions.sort_by(|a, b| b.1 .1.cmp(&a.1 .1));
 
+                    // Deduplicate by process_name + pid
+                    let mut seen: std::collections::HashSet<(String, u32)> = std::collections::HashSet::new();
+                    suggestions.retain(|(key, (pid, _, _))| {
+                        let parts: Vec<&str> = key.splitn(2, ':').collect();
+                        let proc_name = parts.first().unwrap_or(&"unknown").to_string();
+                        let pair = (proc_name, *pid);
+                        seen.insert(pair)
+                    });
+
                     for (key, (pid, threat_score, conn_count)) in suggestions.into_iter().take(10) {
                         let parts: Vec<&str> = key.splitn(2, ':').collect();
                         let proc_name = parts.first().unwrap_or(&"unknown");
@@ -863,14 +950,19 @@ pub fn render_settings(
                             _ => RED,
                         };
 
+                        let already_ignored = settings.ignore_rules.iter().any(|r| {
+                            r.process_name.as_deref() == Some(proc_name)
+                                && r.pid == Some(pid)
+                        });
+
                         ui.horizontal(|ui| {
                             ui.colored_label(threat_color, egui::RichText::new(format!(
                                 "{} (PID: {}, Threat: {}, Conns: {})",
                                 proc_name, pid, threat_score, conn_count
                             )).size(11.0));
                             ui.add_space(8.0);
-                            if ui.button("Ignore").clicked() {
-                                settings.ignore_rules.push(crate::state::IgnoreRule {
+                            if ui.button("Ignore").clicked() && !already_ignored {
+                                let rule = crate::state::IgnoreRule {
                                     id: uuid::Uuid::new_v4().to_string(),
                                     process_name: Some(proc_name.to_string()),
                                     process_path: None,
@@ -880,6 +972,18 @@ pub fn render_settings(
                                     protocol: None,
                                     created: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
                                     description: format!("Ignore process: {} (PID: {})", proc_name, pid),
+                                };
+                                settings.ignore_rules.push(rule.clone());
+                                monitor_state.add_action_log(crate::state::ActionLogEntry {
+                                    timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                                    action: crate::state::ActionType::IgnoreRuleAdd,
+                                    pid,
+                                    process_name: proc_name.to_string(),
+                                    port: None,
+                                    ip: None,
+                                    rule: rule.description.clone(),
+                                    success: true,
+                                    details: format!("Added ignore rule: {}", rule.description),
                                 });
                             }
                         });
@@ -951,7 +1055,20 @@ pub fn render_settings(
         }
 
         for &i in to_remove.iter().rev() {
-            settings.ignore_rules.remove(i);
+            if let Some(rule) = settings.ignore_rules.get(i).cloned() {
+                settings.ignore_rules.remove(i);
+                monitor_state.add_action_log(crate::state::ActionLogEntry {
+                    timestamp: chrono::Local::now().format("%H:%M:%S").to_string(),
+                    action: crate::state::ActionType::IgnoreRuleRemove,
+                    pid: rule.pid.unwrap_or(0),
+                    process_name: rule.process_name.unwrap_or_default(),
+                    port: rule.port,
+                    ip: rule.ip,
+                    rule: rule.description.clone(),
+                    success: true,
+                    details: format!("Removed ignore rule: {}", rule.description),
+                });
+            }
         }
     });
 
