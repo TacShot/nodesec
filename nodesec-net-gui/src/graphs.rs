@@ -3,7 +3,7 @@
 //! Shows processes and hosts as nodes in sorted 2D space with edges between them.
 //! Edges between processes indicate inter-process communication.
 //! Node color reflects threat score; edge color reflects connected chain.
-//! Layout: sorted by threat score first, then force-directed spread (computed once on data change).
+//! Layout: sorted by threat score first, then force-directed spread (computed once when node set changes).
 //! Edges are clipped to node borders so lines never disappear under boxes.
 use egui::{Color32, Pos2, RichText, Rect, ScrollArea, Stroke, Vec2, Align2, FontId, FontFamily};
 use std::collections::HashMap;
@@ -50,7 +50,7 @@ pub struct ConnectionGraph {
     pub zoom: f32,
     pub opacity: f32, // 0.0 - 1.0 opacity for all nodes/edges
     layout_done: bool,
-    last_conn_count: usize,
+    node_set_hash: u64,
 }
 
 impl ConnectionGraph {
@@ -63,7 +63,7 @@ impl ConnectionGraph {
             zoom: 1.0,
             opacity: 1.0,
             layout_done: false,
-            last_conn_count: 0,
+            node_set_hash: 0,
         }
     }
 
@@ -92,7 +92,7 @@ impl ConnectionGraph {
     /// Recenter all nodes using deterministic sorted placement
     pub fn recenter(&mut self, width: f32, height: f32) {
         self.layout_sorted(width, height);
-        self.layout_force_directed(width, height, 100);
+        self.layout_force_directed(width, height, 30);
         self.pan_offset = Vec2::ZERO;
         self.zoom = 1.0;
         self.layout_done = true;
@@ -139,7 +139,7 @@ impl ConnectionGraph {
     }
 
     /// Apply force-directed simulation for N iterations to spread connected nodes apart.
-    /// Higher iteration count ensures convergence so nodes don't stack at center.
+    /// Runs only when node set changes — not every frame — so nodes settle and stay put.
     fn layout_force_directed(&mut self, width: f32, height: f32, iterations: usize) {
         let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
         let n = node_ids.len();
@@ -148,11 +148,11 @@ impl ConnectionGraph {
         }
 
         const K: f32 = 150.0; // optimal distance
-        const REPULSION: f32 = 100000.0;
-        const ATTRACTION: f32 = 0.3;
+        const REPULSION: f32 = 120000.0;
+        const ATTRACTION: f32 = 0.4;
         const DAMPING: f32 = 0.85;
         const MAX_VEL: f32 = 50.0;
-        const MIN_DIST: f32 = 260.0; // Minimum distance between nodes (prevents overlap)
+        const MIN_DIST: f32 = 280.0; // Minimum distance between nodes (prevents overlap)
 
         let half_w = width / 2.0;
         let half_h = height / 2.0;
@@ -266,6 +266,27 @@ impl ConnectionGraph {
             edge.color = chain_colors[id];
             edge.chain_id = id;
         }
+    }
+
+    /// Compute a hash of the current node ID set to detect when the node set actually changes.
+    /// Comparing connection count is unreliable — it changes constantly as traffic comes and goes.
+    fn compute_node_set_hash(&self) -> u64 {
+        let mut ids: Vec<&String> = self.nodes.keys().collect();
+        ids.sort();
+        let mut hash: u64 = 0;
+        for id in ids {
+            hash = hash.wrapping_mul(31).wrapping_add(id.as_bytes().iter().fold(0u64, |acc, b| acc.wrapping_add(*b as u64)));
+        }
+        hash
+    }
+
+    /// Check if the node set has actually changed (not just connection count).
+    pub fn node_set_changed(&self) -> bool {
+        self.compute_node_set_hash() != self.node_set_hash
+    }
+
+    pub fn set_node_set_hash(&mut self, hash: u64) {
+        self.node_set_hash = hash;
     }
 
     /// Update the graph data from a list of connection items (no layout).
@@ -444,17 +465,9 @@ impl ConnectionGraph {
             return;
         }
         self.layout_sorted(width, height);
-        self.layout_force_directed(width, height, 100);
+        self.layout_force_directed(width, height, 30);
         self.layout_done = true;
-    }
-
-    /// Check if connection data has changed (by count) — used to avoid recomputing layout every frame.
-    pub fn data_changed(&self, conn_count: usize) -> bool {
-        conn_count != self.last_conn_count
-    }
-
-    pub fn set_conn_count(&mut self, count: usize) {
-        self.last_conn_count = count;
+        self.node_set_hash = self.compute_node_set_hash();
     }
 
     /// Clip a line segment to exit/enter node rect borders.
@@ -806,12 +819,12 @@ impl super::App {
             return;
         }
 
-        // Only recompute layout when connection data actually changes
+        // Only recompute layout when the node set actually changes (not connection count).
+        // Network connections change constantly — comparing count would reset layout every frame.
         let rect = ui.available_rect_before_wrap();
-        if self.graph.data_changed(connections.len()) {
+        if self.graph.node_set_changed() {
             self.graph.update_data(&connections);
             self.graph.compute_layout(rect.width(), rect.height());
-            self.graph.set_conn_count(connections.len());
         }
 
         // Handle pan from empty space (right-drag on background)
@@ -835,38 +848,18 @@ impl super::App {
         }
 
         // Graph canvas inside a ScrollArea so it never overlaps the control buttons above
-        // Reserve space below for IPC path details pane
-        let available_after_controls = ui.available_rect_before_wrap();
-        let path_pane_height = if self.graph.get_ipc_path().is_some() { 90.0 } else { 0.0 };
-        let graph_height = available_after_controls.height() - path_pane_height - 20.0;
+        ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
+            let graph_rect = ui.available_rect_before_wrap();
 
-        ScrollArea::both()
-            .auto_shrink([false; 2])
-            .max_height(graph_height.max(200.0))
-            .show(ui, |ui| {
-                let graph_rect = ui.available_rect_before_wrap();
-
-                // Render graph using scroll-aware method with proper click detection
-                self.graph.render_with_scroll(ui, graph_rect);
-            });
+            // Render graph using scroll-aware method with proper click detection
+            self.graph.render_with_scroll(ui, graph_rect);
+        });
 
         // Sync graph node selection to right-side DETAILS pane
         if let Some(ref node_id) = self.graph.selected_node {
             self.details_selected_node = Some(node_id.clone());
         } else {
             self.details_selected_node = None;
-        }
-
-        // IPC path details pane - always below controls, never overlapped by graph
-        if let Some((label, path)) = self.graph.get_ipc_path() {
-            ui.separator();
-            ui.heading(RichText::new("Inter-Process Communication Path").color(crate::ORANGE).strong());
-            ui.label(RichText::new(format!("From: {}", label)).color(crate::WHITE));
-            ui.add_space(4.0);
-            ui.label(RichText::new("Connected to:").color(crate::GRAY).strong());
-            for target in &path {
-                ui.label(RichText::new(format!("→ {}", target)).color(crate::GREEN));
-            }
         }
     }
 }

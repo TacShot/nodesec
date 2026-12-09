@@ -2143,6 +2143,21 @@ impl eframe::App for App {
                                     crate::ui::detail_row(ui, "Connections", &node.connections.to_string());
                                     crate::ui::detail_row(ui, "Threat Score", &node.threat_score.to_string());
 
+                                    // IPC path - connected processes
+                                    let ipc_path = self.graph.get_ipc_path();
+                                    if let Some((from_label, connected)) = ipc_path {
+                                        if &node.id == self.graph.selected_node.as_ref().unwrap() {
+                                            ui.separator();
+                                            ui.heading(egui::RichText::new("Inter-Process Communication Path").color(crate::ORANGE).strong());
+                                            ui.label(egui::RichText::new(format!("From: {}", from_label)).color(crate::WHITE));
+                                            ui.add_space(2.0);
+                                            ui.label(egui::RichText::new("Connected to:").color(crate::GRAY).strong());
+                                            for target in &connected {
+                                                ui.label(egui::RichText::new(format!("→ {}", target)).color(crate::GREEN));
+                                            }
+                                        }
+                                    }
+
                                     if node.is_process {
                                         ui.horizontal(|ui| {
                                             if ui.button("[Terminate]").clicked() {
