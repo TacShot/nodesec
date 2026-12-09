@@ -1,8 +1,9 @@
-//! Graph tab - Connection graph visualization with deterministic sorted layout
+//! Graph tab - Connection graph visualization with deterministic sorted + force-directed layout
 //!
-//! Shows processes and hosts as nodes in sorted 2D grid with edges between them.
+//! Shows processes and hosts as nodes in sorted 2D space with edges between them.
 //! Edges between processes indicate inter-process communication.
 //! Node color reflects threat score; edge color reflects connected chain.
+//! Layout: sorted by threat score first, then force-directed spread (no shaking).
 use egui::{Color32, Pos2, RichText, Stroke, Vec2, Align2, FontId, FontFamily};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -12,7 +13,7 @@ use nodesec_core::models::{ConnectionState, NetworkConnection};
 
 use crate::App;
 
-/// Connection graph node with fixed position (no physics simulation)
+/// Connection graph node with fixed position
 #[derive(Debug, Clone)]
 pub struct GraphNode {
     pub id: String,
@@ -27,6 +28,7 @@ pub struct GraphNode {
     pub remote_ip: Option<String>,
     pub remote_port: Option<u16>,
     pub pos: Pos2,
+    pub vel: Vec2,
 }
 
 /// Connection graph edge between two nodes
@@ -39,13 +41,14 @@ pub struct GraphEdge {
     pub chain_id: usize,
 }
 
-/// Connection graph with deterministic sorted layout (no shaking)
+/// Connection graph with deterministic sorted + force-directed layout
 pub struct ConnectionGraph {
     pub nodes: HashMap<String, GraphNode>,
     pub edges: Vec<GraphEdge>,
     pub selected_node: Option<String>,
     pub pan_offset: Vec2,
     pub zoom: f32,
+    pub opacity: f32, // 0.0 - 1.0 opacity for all nodes/edges
 }
 
 impl ConnectionGraph {
@@ -56,6 +59,7 @@ impl ConnectionGraph {
             selected_node: None,
             pan_offset: Vec2::ZERO,
             zoom: 1.0,
+            opacity: 1.0,
         }
     }
 
@@ -124,6 +128,82 @@ impl ConnectionGraph {
             let y = (row as f32 - (n as f32 / cols as f32).ceil() / 2.0) * cell_h;
             if let Some(node) = self.nodes.get_mut(id.as_str()) {
                 node.pos = Pos2::new(x, y);
+            }
+        }
+    }
+
+    /// Apply force-directed simulation for a few iterations to spread connected nodes apart
+    /// while keeping them generally in their sorted regions. No shaking - converges quickly.
+    fn layout_force_directed(&mut self, width: f32, height: f32) {
+        let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
+        let n = node_ids.len();
+        if n == 0 {
+            return;
+        }
+
+        const K: f32 = 150.0; // optimal distance
+        const REPULSION: f32 = 70000.0;
+        const ATTRACTION: f32 = 0.2;
+        const DAMPING: f32 = 0.85;
+        const MAX_VEL: f32 = 40.0;
+        const MIN_DIST: f32 = 220.0; // Minimum distance between nodes (prevents overlap)
+
+        // Compute all forces into a temporary map to avoid double mutable borrows
+        let mut forces: HashMap<String, Vec2> = HashMap::new();
+        for id in &node_ids {
+            forces.insert(id.clone(), Vec2::ZERO);
+        }
+
+        // Repulsion: all pairs repel
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let id_i = node_ids[i].clone();
+                let id_j = node_ids[j].clone();
+                let pos_i = self.nodes[&id_i].pos;
+                let pos_j = self.nodes[&id_j].pos;
+                let diff = pos_i - pos_j;
+                let dist2 = diff.length_sq().max(1.0);
+                let dist = dist2.sqrt();
+                let force = if dist < MIN_DIST {
+                    REPULSION * (MIN_DIST - dist) / dist2
+                } else {
+                    REPULSION / dist2
+                };
+                let direction = diff / dist;
+                let f = direction * force;
+                *forces.get_mut(&id_i).unwrap() += f;
+                *forces.get_mut(&id_j).unwrap() -= f;
+            }
+        }
+
+        // Attraction: connected nodes attract
+        for edge in &self.edges {
+            if let (Some(n_i), Some(n_j)) = (self.nodes.get(&edge.from), self.nodes.get(&edge.to)) {
+                let diff = n_j.pos - n_i.pos;
+                let dist2 = diff.length_sq().max(1.0);
+                let dist = dist2.sqrt();
+                let force = ATTRACTION * dist2 / K;
+                let direction = diff / dist;
+                let f = direction * force;
+                *forces.get_mut(&edge.from).unwrap() += f;
+                *forces.get_mut(&edge.to).unwrap() -= f;
+            }
+        }
+
+        // Reset velocities and apply forces with damping and bounds
+        let half_w = width / 2.0;
+        let half_h = height / 2.0;
+        for id in &node_ids {
+            if let Some(node) = self.nodes.get_mut(id) {
+                node.vel = Vec2::ZERO;
+                let f = forces[id];
+                node.vel = f * DAMPING;
+                if node.vel.length() > MAX_VEL {
+                    node.vel = node.vel.normalized() * MAX_VEL;
+                }
+                node.pos += node.vel;
+                node.pos.x = node.pos.x.clamp(-half_w + 100.0, half_w - 100.0);
+                node.pos.y = node.pos.y.clamp(-half_h + 100.0, half_h - 100.0);
             }
         }
     }
@@ -234,6 +314,7 @@ impl ConnectionGraph {
                     remote_ip: None,
                     remote_port: None,
                     pos: Pos2::ZERO,
+                    vel: Vec2::ZERO,
                 },
             );
         }
@@ -273,6 +354,7 @@ impl ConnectionGraph {
                     remote_ip: Some(ip.to_string()),
                     remote_port: Some(*port),
                     pos: Pos2::ZERO,
+                    vel: Vec2::ZERO,
                 },
             );
 
@@ -345,7 +427,7 @@ impl ConnectionGraph {
                 let t_pos = center + t.pos.to_vec2() * self.zoom;
                 ui.painter().line_segment(
                     [f_pos, t_pos],
-                    Stroke::new(edge.thickness, edge.color),
+                    Stroke::new(edge.thickness * self.zoom, edge.color),
                 );
                 // Draw arrowhead at target
                 let dir = (t_pos - f_pos).normalized();
@@ -361,7 +443,7 @@ impl ConnectionGraph {
 
         // Draw nodes with manual hit testing (painter + allocate_rect don't share coords)
         let cell_width = 300.0;
-        let cell_height = 140.0;
+        let cell_height = 150.0;
         let mut clicked_node: Option<String> = None;
 
         // Get mouse position for manual hit testing
@@ -383,8 +465,18 @@ impl ConnectionGraph {
             };
             let stroke_width = if is_selected || is_hovered { 3.0 } else { 2.0 };
 
-            ui.painter().rect_filled(cell_rect, 8.0, Color32::from_rgb(25, 25, 35));
-            ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(stroke_width, stroke_color));
+            // Apply opacity to fill
+            let fill_color = Color32::from_rgba_premultiplied(
+                25, 25, 35,
+                (255.0 * self.opacity) as u8,
+            );
+            let stroke_color_with_opacity = Color32::from_rgba_premultiplied(
+                stroke_color.r(), stroke_color.g(), stroke_color.b(),
+                (255.0 * self.opacity) as u8,
+            );
+
+            ui.painter().rect_filled(cell_rect, 8.0, fill_color);
+            ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(stroke_width, stroke_color_with_opacity));
 
             let cx = cell_rect.center().x;
             let cy = cell_rect.center().y;
@@ -450,7 +542,7 @@ impl super::App {
         ui.label(RichText::new("Nodes = processes/hosts • Edges = connections • Edge color = threat score • Right-drag empty space to pan • Click node for details").color(crate::GRAY).size(11.0));
         ui.separator();
 
-        // View controls
+        // View controls - FIXED SIZE (not scaled by zoom)
         ui.horizontal(|ui| {
             if ui.button("Recenter").clicked() {
                 let rect = ui.available_rect_before_wrap();
@@ -461,6 +553,10 @@ impl super::App {
                 self.graph.pan_offset = Vec2::ZERO;
             }
             ui.label(RichText::new(format!("Zoom: {:.0}%", self.graph.zoom * 100.0)).size(10.0));
+            
+            // Opacity slider
+            ui.label(RichText::new("Opacity:").size(10.0));
+            ui.add(egui::Slider::new(&mut self.graph.opacity, 0.1..=1.0).text("opacity"));
         });
         ui.separator();
 
@@ -482,9 +578,14 @@ impl super::App {
             return;
         }
 
-        // Apply deterministic sorted layout (no physics = no shaking)
+        // Apply deterministic sorted layout first (no physics = no shaking)
         let rect = ui.available_rect_before_wrap();
         self.graph.layout_sorted(rect.width(), rect.height());
+
+        // Then apply force-directed simulation to spread connected nodes apart
+        for _ in 0..10 {
+            self.graph.layout_force_directed(rect.width(), rect.height());
+        }
 
         // Handle pan from empty space (right-drag on background)
         if ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
