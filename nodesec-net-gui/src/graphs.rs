@@ -2,7 +2,7 @@
 //!
 //! Shows processes and hosts as nodes in 2D space with edges between them.
 //! Edges between processes indicate inter-process communication.
-//! Node color reflects threat score; edge color reflects connection threat score.
+//! Node color reflects threat score; edge color reflects connected chain.
 use egui::{Color32, Pos2, RichText, Stroke, Vec2, Align2, FontId, FontFamily};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -37,6 +37,7 @@ pub struct GraphEdge {
     pub to: String,
     pub color: Color32,
     pub thickness: f32,
+    pub chain_id: usize,
 }
 
 /// Connection graph with force-directed (spring-electrical) layout
@@ -45,6 +46,8 @@ pub struct ConnectionGraph {
     pub edges: Vec<GraphEdge>,
     pub selected_node: Option<String>,
     pub iteration: usize,
+    pub pan_offset: Vec2,
+    pub zoom: f32,
 }
 
 impl ConnectionGraph {
@@ -54,6 +57,8 @@ impl ConnectionGraph {
             edges: Vec::new(),
             selected_node: None,
             iteration: 0,
+            pan_offset: Vec2::ZERO,
+            zoom: 1.0,
         }
     }
 
@@ -61,7 +66,50 @@ impl ConnectionGraph {
         self.selected_node.as_ref().and_then(|id| self.nodes.get(id))
     }
 
-    /// Run one step of force-directed layout simulation
+    /// Get the IPC path from selected node to all directly connected nodes
+    pub fn get_ipc_path(&self) -> Option<(String, Vec<String>)> {
+        let selected_id = self.selected_node.as_ref()?;
+        let node = self.nodes.get(selected_id)?;
+        let mut connected = Vec::new();
+        for edge in &self.edges {
+            if edge.from == *selected_id {
+                connected.push(edge.to.clone());
+            } else if edge.to == *selected_id {
+                connected.push(edge.from.clone());
+            }
+        }
+        if connected.is_empty() {
+            return None;
+        }
+        Some((node.label.clone(), connected))
+    }
+
+    /// Recenter all nodes to center of view
+    pub fn recenter(&mut self, width: f32, height: f32) {
+        let n = self.nodes.len();
+        if n == 0 {
+            return;
+        }
+        let cols = (n as f32).sqrt().ceil() as i32;
+        let cell_w = width.max(400.0) / cols as f32;
+        let cell_h = height.max(300.0) / ((n as i32 + cols - 1) / cols) as f32;
+        let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
+        for (i, id) in node_ids.iter().enumerate() {
+            let row = i / cols as usize;
+            let col = i % cols as usize;
+            let x = (col as f32 - cols as f32 / 2.0) * cell_w;
+            let y = (row as f32 - (n as f32 / cols as f32).ceil() / 2.0) * cell_h;
+            if let Some(node) = self.nodes.get_mut(id.as_str()) {
+                node.pos = Pos2::new(x, y);
+                node.vel = Vec2::ZERO;
+            }
+        }
+        self.pan_offset = Vec2::ZERO;
+        self.zoom = 1.0;
+        self.iteration = 0;
+    }
+
+    /// Run one step of force-directed layout simulation with collision avoidance
     fn layout_step(&mut self, width: f32, height: f32) {
         let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
         let n = node_ids.len();
@@ -69,11 +117,12 @@ impl ConnectionGraph {
             return;
         }
 
-        const K: f32 = 120.0;
-        const REPULSION: f32 = 40000.0;
-        const ATTRACTION: f32 = 0.08;
-        const DAMPING: f32 = 0.85;
-        const MAX_VEL: f32 = 50.0;
+        const K: f32 = 140.0;
+        const REPULSION: f32 = 80000.0;
+        const ATTRACTION: f32 = 0.1;
+        const DAMPING: f32 = 0.88;
+        const MAX_VEL: f32 = 60.0;
+        const MIN_DIST: f32 = 180.0; // Minimum distance between nodes (prevents overlap)
 
         // Initialize positions on first iteration
         if self.iteration == 0 {
@@ -83,16 +132,16 @@ impl ConnectionGraph {
             for (i, id) in node_ids.iter().enumerate() {
                 let row = i / cols as usize;
                 let col = i % cols as usize;
-                let x = 50.0 + col as f32 * cell_w;
-                let y = 50.0 + row as f32 * cell_h;
-                if let Some(node) = self.nodes.get_mut(id) {
+                let x = (col as f32 - cols as f32 / 2.0) * cell_w;
+                let y = (row as f32 - (n as f32 / cols as f32).ceil() / 2.0) * cell_h;
+                if let Some(node) = self.nodes.get_mut(id.as_str()) {
                     node.pos = Pos2::new(x, y);
                     node.vel = Vec2::ZERO;
                 }
             }
         }
 
-        // Repulsion: all pairs repel
+        // Repulsion: all pairs repel (stronger to prevent overlap)
         let mut forces: HashMap<String, Vec2> = HashMap::new();
         for id in &node_ids {
             forces.insert(id.clone(), Vec2::ZERO);
@@ -107,7 +156,12 @@ impl ConnectionGraph {
                 let diff = pos_i - pos_j;
                 let dist2 = diff.length_sq().max(1.0);
                 let dist = dist2.sqrt();
-                let force = REPULSION / dist2;
+                // Strong repulsion at close range to prevent overlap
+                let force = if dist < MIN_DIST {
+                    REPULSION * (MIN_DIST - dist) / dist2
+                } else {
+                    REPULSION / dist2
+                };
                 let direction = diff / dist;
                 let f = direction * force;
                 *forces.get_mut(id_i).unwrap() += f;
@@ -133,19 +187,74 @@ impl ConnectionGraph {
         let half_w = width / 2.0;
         let half_h = height / 2.0;
         for id in &node_ids {
-            if let Some(node) = self.nodes.get_mut(id) {
+            if let Some(node) = self.nodes.get_mut(id.as_str()) {
                 let force = forces[id];
                 node.vel = (node.vel + force) * DAMPING;
                 if node.vel.length() > MAX_VEL {
                     node.vel = node.vel.normalized() * MAX_VEL;
                 }
                 node.pos += node.vel;
-                node.pos.x = node.pos.x.clamp(-half_w + 50.0, half_w - 50.0);
-                node.pos.y = node.pos.y.clamp(-half_h + 50.0, half_h - 50.0);
+                node.pos.x = node.pos.x.clamp(-half_w + 80.0, half_w - 80.0);
+                node.pos.y = node.pos.y.clamp(-half_h + 80.0, half_h - 80.0);
             }
         }
 
         self.iteration += 1;
+    }
+
+    /// Assign chain IDs to edges based on connected components
+    fn assign_chain_colors(&mut self) {
+        if self.edges.is_empty() {
+            return;
+        }
+
+        // Build adjacency list
+        let mut adj: HashMap<String, Vec<String>> = HashMap::new();
+        for edge in &self.edges {
+            adj.entry(edge.from.clone()).or_default().push(edge.to.clone());
+            adj.entry(edge.to.clone()).or_default().push(edge.from.clone());
+        }
+
+        // Find connected components via BFS
+        let mut visited: HashMap<String, usize> = HashMap::new();
+        let mut chain_id: usize = 0;
+        let chain_colors: [Color32; 8] = [
+            Color32::from_rgb(0, 255, 127),   // Spring green
+            Color32::from_rgb(255, 127, 0),   // Orange
+            Color32::from_rgb(127, 0, 255),   // Violet
+            Color32::from_rgb(255, 0, 127),   // Rose
+            Color32::from_rgb(0, 127, 255),   // Cyan
+            Color32::from_rgb(255, 200, 0),   // Amber
+            Color32::from_rgb(127, 255, 0),   // Chartreuse
+            Color32::from_rgb(200, 0, 255),   // Fuchsia
+        ];
+
+        for start_node in self.nodes.keys() {
+            if visited.contains_key(start_node) {
+                continue;
+            }
+            // BFS from this node
+            let mut queue = vec![start_node.clone()];
+            visited.insert(start_node.clone(), chain_id);
+            while let Some(current) = queue.pop() {
+                if let Some(neighbors) = adj.get(&current) {
+                    for neighbor in neighbors {
+                        if !visited.contains_key(neighbor) {
+                            visited.insert(neighbor.clone(), chain_id);
+                            queue.push(neighbor.clone());
+                        }
+                    }
+                }
+            }
+            chain_id += 1;
+        }
+
+        // Assign colors to edges based on chain
+        for edge in &mut self.edges {
+            let id = visited.get(&edge.from).copied().unwrap_or(0) % chain_colors.len();
+            edge.color = chain_colors[id];
+            edge.chain_id = id;
+        }
     }
 
     /// Update the graph from a list of connection items
@@ -264,6 +373,7 @@ impl ConnectionGraph {
                     to: host_id.clone(),
                     color: edge_color,
                     thickness: 1.5,
+                    chain_id: 0,
                 });
             }
         }
@@ -292,23 +402,34 @@ impl ConnectionGraph {
                         to: listener_proc_id.clone(),
                         color: edge_color,
                         thickness: 2.0,
+                        chain_id: 0,
                     });
                 }
             }
         }
+
+        // Assign chain-based colors to edges
+        self.assign_chain_colors();
     }
 
     pub fn render(&mut self, ui: &mut egui::Ui) {
         let available = ui.available_rect_before_wrap();
-        let center = available.center();
+        let width = available.width();
+        let height = available.height().max(300.0);
+        let center = available.center() + self.pan_offset;
+
+        // Run layout steps for smooth convergence
+        for _ in 0..8 {
+            self.layout_step(width, height);
+        }
 
         // Draw edges first (behind nodes)
         for edge in &self.edges {
-            let from_node = self.nodes.get(&edge.from);
-            let to_node = self.nodes.get(&edge.to);
-            if let (Some(f), Some(t)) = (from_node, to_node) {
-                let f_pos = center + f.pos.to_vec2();
-                let t_pos = center + t.pos.to_vec2();
+            let f_node = self.nodes.get(edge.from.as_str());
+            let t_node = self.nodes.get(edge.to.as_str());
+            if let (Some(f), Some(t)) = (f_node, t_node) {
+                let f_pos = center + f.pos.to_vec2() * self.zoom;
+                let t_pos = center + t.pos.to_vec2() * self.zoom;
                 ui.painter().line_segment(
                     [f_pos, t_pos],
                     Stroke::new(edge.thickness, edge.color),
@@ -326,30 +447,32 @@ impl ConnectionGraph {
         }
 
         // Draw nodes
-        let cell_width = 160.0;
-        let cell_height = 70.0;
+        let cell_width = 170.0;
+        let cell_height = 75.0;
+        let mut clicked_node: Option<String> = None;
         for (_id, node) in &self.nodes {
             let cell_rect = egui::Rect::from_min_size(
-                center + node.pos.to_vec2() - Vec2::new(cell_width / 2.0, cell_height / 2.0),
-                Vec2::new(cell_width, cell_height),
+                center + node.pos.to_vec2() * self.zoom - Vec2::new(cell_width / 2.0, cell_height / 2.0),
+                Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
             );
 
             let is_selected = self.selected_node.as_deref() == Some(&node.id);
             let stroke_color = if is_selected { crate::WHITE } else { node.color };
+            let stroke_width = if is_selected { 3.0 } else { 2.0 };
 
-            ui.painter().rect_filled(cell_rect, 6.0, Color32::from_rgb(30, 30, 35));
-            ui.painter().rect_stroke(cell_rect, 6.0, Stroke::new(2.0, stroke_color));
+            ui.painter().rect_filled(cell_rect, 8.0, Color32::from_rgb(25, 25, 35));
+            ui.painter().rect_stroke(cell_rect, 8.0, Stroke::new(stroke_width, stroke_color));
 
             let cx = cell_rect.center().x;
             let cy = cell_rect.center().y;
 
-            let label = if node.label.len() > 20 {
-                format!("{}...", &node.label[..17])
+            let label = if node.label.len() > 22 {
+                format!("{}...", &node.label[..19])
             } else {
                 node.label.clone()
             };
             ui.painter().text(
-                Pos2::new(cx, cy - 12.0),
+                Pos2::new(cx, cy - 14.0),
                 Align2::CENTER_CENTER,
                 &label,
                 FontId::new(11.0, FontFamily::Proportional),
@@ -378,7 +501,7 @@ impl ConnectionGraph {
             );
 
             ui.painter().text(
-                Pos2::new(cx, cy + 24.0),
+                Pos2::new(cx, cy + 26.0),
                 Align2::CENTER_CENTER,
                 &format!("Threat: {}", node.threat_score),
                 FontId::new(9.0, FontFamily::Proportional),
@@ -391,8 +514,11 @@ impl ConnectionGraph {
                 egui::Sense::click(),
             );
             if response.clicked() {
-                self.selected_node = Some(node.id.clone());
+                clicked_node = Some(node.id.clone());
             }
+        }
+        if let Some(id) = clicked_node {
+            self.selected_node = Some(id);
         }
     }
 }
@@ -403,7 +529,21 @@ impl super::App {
         ui.separator();
         ui.add_space(4.0);
 
-        ui.label(RichText::new("Nodes = processes/hosts • Edges = connections • Edge color = threat score • Click node for details").color(crate::GRAY).size(11.0));
+        ui.label(RichText::new("Nodes = processes/hosts • Edges = connections • Right-drag empty space to pan • Click node for details").color(crate::GRAY).size(11.0));
+        ui.separator();
+
+        // View controls
+        ui.horizontal(|ui| {
+            if ui.button("Recenter").clicked() {
+                let rect = ui.available_rect_before_wrap();
+                self.graph.recenter(rect.width(), rect.height());
+            }
+            if ui.button("Reset Zoom").clicked() {
+                self.graph.zoom = 1.0;
+                self.graph.pan_offset = Vec2::ZERO;
+            }
+            ui.label(RichText::new(format!("Zoom: {:.0}%", self.graph.zoom * 100.0)).size(10.0));
+        });
         ui.separator();
 
         let terminated = self.monitor_state.terminated_pids.lock().unwrap().clone();
@@ -426,10 +566,30 @@ impl super::App {
 
         // Run layout steps for smooth convergence
         let rect = ui.available_rect_before_wrap();
-        for _ in 0..5 {
+        for _ in 0..10 {
             self.graph.layout_step(rect.width(), rect.height());
         }
 
+        // Handle pan from empty space (right-drag on background)
+        if ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
+            let drag_delta = ui.input(|i| i.pointer.delta());
+            if drag_delta.length_sq() > 0.0 {
+                self.graph.pan_offset += drag_delta / self.graph.zoom;
+            }
+        }
+
         self.graph.render(ui);
+
+        // IPC path details pane
+        if let Some((label, path)) = self.graph.get_ipc_path() {
+            ui.separator();
+            ui.heading(RichText::new("Inter-Process Communication Path").color(crate::ORANGE).strong());
+            ui.label(RichText::new(format!("From: {}", label)).color(crate::WHITE));
+            ui.add_space(4.0);
+            ui.label(RichText::new("Connected to:").color(crate::GRAY).strong());
+            for target in &path {
+                ui.label(RichText::new(format!("→ {}", target)).color(crate::GREEN));
+            }
+        }
     }
 }
