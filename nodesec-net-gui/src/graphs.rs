@@ -112,8 +112,8 @@ impl ConnectionGraph {
         let cell_h = height.max(300.0) / ((n as i32 + cols - 1) / cols) as f32;
 
         // Ensure minimum cell size to prevent overlap
-        let min_cell_w = 200.0;
-        let min_cell_h = 90.0;
+        let min_cell_w = 240.0;
+        let min_cell_h = 110.0;
         let cell_w = cell_w.max(min_cell_w);
         let cell_h = cell_h.max(min_cell_h);
 
@@ -359,15 +359,21 @@ impl ConnectionGraph {
             }
         }
 
-        // Draw nodes
-        let cell_width = 170.0;
-        let cell_height = 75.0;
+        // Draw nodes with clickable rectangles
+        let cell_width = 240.0;
+        let cell_height = 110.0;
         let mut clicked_node: Option<String> = None;
         for (_id, node) in &self.nodes {
             let cell_rect = egui::Rect::from_min_size(
                 center + node.pos.to_vec2() * self.zoom - Vec2::new(cell_width / 2.0, cell_height / 2.0),
                 Vec2::new(cell_width * self.zoom, cell_height * self.zoom),
             );
+
+            // Allocate an interactive rect so clicks are captured even though we draw with painter
+            let response = ui.allocate_rect(cell_rect, egui::Sense::click());
+            if response.clicked() {
+                self.selected_node = Some(node.id.clone());
+            }
 
             let is_selected = self.selected_node.as_deref() == Some(&node.id);
             let stroke_color = if is_selected { crate::WHITE } else { node.color };
@@ -420,18 +426,6 @@ impl ConnectionGraph {
                 FontId::new(9.0, FontFamily::Proportional),
                 node.color,
             );
-
-            let response = ui.interact(
-                cell_rect,
-                ui.id().with(format!("graph_node_{}", node.id)),
-                egui::Sense::click(),
-            );
-            if response.clicked() {
-                clicked_node = Some(node.id.clone());
-            }
-        }
-        if let Some(id) = clicked_node {
-            self.selected_node = Some(id);
         }
     }
 }
@@ -487,6 +481,18 @@ impl super::App {
             if drag_delta.length_sq() > 0.0 {
                 self.graph.pan_offset += drag_delta / self.graph.zoom;
             }
+        }
+
+        // Handle scroll wheel zoom
+        let mut scroll_delta = 0.0;
+        for event in ui.input(|i| i.events.clone()) {
+            if let egui::Event::MouseWheel { delta, .. } = event {
+                scroll_delta = delta.y;
+            }
+        }
+        if scroll_delta != 0.0 {
+            let zoom_factor = if scroll_delta > 0.0 { 1.1 } else { 0.9 };
+            self.graph.zoom = (self.graph.zoom * zoom_factor).clamp(0.3, 3.0);
         }
 
         self.graph.render(ui);
