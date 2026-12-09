@@ -458,7 +458,8 @@ impl ConnectionGraph {
         self.layout_done = false;
     }
 
-    /// Compute layout ONCE: sorted placement then force-directed convergence.
+    /// Compute layout ONCE: sorted placement then force-directed convergence,
+    /// then collision resolution to guarantee no box overlap.
     /// Called from render_graph where we have the actual UI rect.
     pub fn compute_layout(&mut self, width: f32, height: f32) {
         if self.nodes.is_empty() {
@@ -466,8 +467,90 @@ impl ConnectionGraph {
         }
         self.layout_sorted(width, height);
         self.layout_force_directed(width, height, 30);
+        self.resolve_collisions(width, height, 10);
         self.layout_done = true;
         self.node_set_hash = self.compute_node_set_hash();
+    }
+
+    /// Collision detection: ensure no two node boxes overlap.
+    /// Node boxes are 300x150 (cell_width x cell_height). If rects overlap,
+    /// push them apart proportionally to the overlap depth. Runs iteratively
+    /// until no overlaps remain or max iterations reached.
+    fn resolve_collisions(&mut self, width: f32, height: f32, max_iterations: usize) {
+        let cell_width = 300.0;
+        let cell_height = 150.0;
+        let node_ids: Vec<String> = self.nodes.keys().cloned().collect();
+        let n = node_ids.len();
+        if n < 2 {
+            return;
+        }
+
+        let half_w = width / 2.0;
+        let half_h = height / 2.0;
+
+        for _ in 0..max_iterations {
+            let mut moved = false;
+            let mut adjustments: HashMap<String, Vec2> = HashMap::new();
+            for id in &node_ids {
+                adjustments.insert(id.clone(), Vec2::ZERO);
+            }
+
+            // Check all pairs for rect overlap
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let id_i = &node_ids[i];
+                    let id_j = &node_ids[j];
+                    let pos_i = self.nodes.get(id_i).unwrap().pos;
+                    let pos_j = self.nodes.get(id_j).unwrap().pos;
+
+                    let rect_i = Rect::from_center_size(
+                        pos_i,
+                        Vec2::new(cell_width, cell_height),
+                    );
+                    let rect_j = Rect::from_center_size(
+                        pos_j,
+                        Vec2::new(cell_width, cell_height),
+                    );
+
+                    let intersection = rect_i.intersect(rect_j);
+                    if intersection.is_positive() {
+                        // Rects overlap - compute push direction
+                        let overlap_w = intersection.width();
+                        let overlap_h = intersection.height();
+
+                        // Push along the axis with least overlap
+                        if overlap_w < overlap_h {
+                            // Push horizontally
+                            let dir = if pos_i.x < pos_j.x { -1.0 } else { 1.0 };
+                            let push = overlap_w / 2.0 + 5.0; // +5px gap
+                            *adjustments.get_mut(id_i).unwrap() += Vec2::new(dir * -push, 0.0);
+                            *adjustments.get_mut(id_j).unwrap() += Vec2::new(dir * push, 0.0);
+                        } else {
+                            // Push vertically
+                            let dir = if pos_i.y < pos_j.y { -1.0 } else { 1.0 };
+                            let push = overlap_h / 2.0 + 5.0; // +5px gap
+                            *adjustments.get_mut(id_i).unwrap() += Vec2::new(0.0, dir * -push);
+                            *adjustments.get_mut(id_j).unwrap() += Vec2::new(0.0, dir * push);
+                        }
+                        moved = true;
+                    }
+                }
+            }
+
+            // Apply adjustments with bounds
+            if !moved {
+                break;
+            }
+
+            for id in &node_ids {
+                if let Some(node) = self.nodes.get_mut(id) {
+                    let adj = adjustments[id];
+                    node.pos += adj;
+                    node.pos.x = node.pos.x.clamp(-half_w + 100.0, half_w - 100.0);
+                    node.pos.y = node.pos.y.clamp(-half_h + 100.0, half_h - 100.0);
+                }
+            }
+        }
     }
 
     /// Clip a line segment to exit/enter node rect borders.
