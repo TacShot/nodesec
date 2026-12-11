@@ -58,59 +58,7 @@ Cross-platform system and network security platform combining system security au
 
 ## How It Works
 
-```mermaid
-flowchart TD
-    A["User runs nodesec"] --> B{"Mode Selection"}
-    ...
-```
-
-## Architecture
-
-```
-nodesec/
-├── nodesec-core/          # Core library (system + network security)
-│   ├── src/
-│   │   ├── lib.rs
-│   │   ├── models.rs              # Data structures (Platform, AuditRule, CheckResult, etc.)
-│   │   ├── command_runner.rs      # Safe command execution
-│   │   ├── platform.rs            # OS detection & info gathering
-│   │   ├── checks.rs              # Platform-specific security checks (27 checks)
-│   │   ├── nvd.rs                 # NIST NVD API 2.0 client with CVSS/EPSS
-│   │   ├── inventory.rs           # Application & process inventory
-│   │   ├── ad.rs                  # Active Directory security scanning
-│   │   ├── logs.rs                # System log collection & filtering
-│   │   ├── remediation.rs         # Script generation (bash/PowerShell)
-│   │   ├── reporting.rs           # Text/JSON/CSV rendering
-│   │   ├── audit.rs               # Orchestration engine
-│   │   ├── network/
-│   │   │   ├── mod.rs             # NetworkMonitor trait + platform implementations
-│   │   │   ├── linux.rs           # /proc/net/tcp + netlink + eBPF
-│   │   │   ├── macos.rs           # libproc + NetworkExtension
-│   │   │   ├── windows.rs         # GetExtendedTcpTable + ETW
-│   │   │   ├── handler.rs         # Connection handler with sliding window
-│   │   │   └── common.rs          # Shared types (ConnectionEvent)
-│   │   └── threat/
-│   │       ├── mod.rs             # ThreatDetector
-│   │       ├── rules.rs           # Rule-based detection
-│   │       ├── ml.rs              # ML anomaly detection (Isolation Forest)
-│   │       └── geoip.rs           # GeoIP lookup (maxminddb)
-│   └── Cargo.toml
-├── nodesec-cli/           # CLI (clap + interactive prompts)
-├── nodesec-tui/           # TUI (ratatui/crossterm, grid menus)
-├── nodesec-gui/           # GUI (egui/eframe, native Rust)
-│   ├── src/
-│   │   ├── main.rs              # egui entry point
-│   │   └── ui.rs                # QRadar-styled UI rendering
-│   └── Cargo.toml
-├── nodesec/               # Main binary (routes to CLI/TUI/GUI)
-├── nodesec-server/        # Standalone WebSocket server (axum)
-├── installer/             # Net-installer (Rust + Shell + PowerShell)
-│   ├── src/main.rs
-│   ├── install.sh
-│   ├── install.ps1
-│   └── Cargo.toml
-└── README.md
-```
+<img width="3326" height="4864" alt="image" src="https://github.com/user-attachments/assets/eb7ecf79-a279-4be8-803f-02e39bf89cfe" />
 
 ### Design Principles
 - **Modularity**: Core library (`nodesec-core`) is UI-agnostic; all interfaces use it as a library
@@ -119,11 +67,8 @@ nodesec/
 - **Memory Safety**: Zero `unsafe` in core; only FFI in platform-specific modules
 - **Async-Free Core**: Synchronous core for simplicity; async only in network monitor, WebSocket server, installer HTTP downloads
 
-### Architecture Diagram
-![Architecture](docs/architecture.svg)
-
-### User Interaction Flow
-![Interaction Flow](docs/interaction-flow.svg)
+### Architecture
+<img width="4960" height="2622" alt="image" src="https://github.com/user-attachments/assets/2d1fcdb9-5c55-41c3-9672-d8ad2ca40142" />
 
 ## Resource Usage
 
